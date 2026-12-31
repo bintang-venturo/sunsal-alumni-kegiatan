@@ -272,7 +272,11 @@
       ['Tono Suhartono', 2005, 'L', 'Jawa Barat', 'Kab. Bandung'], ['Ulfa Zahrotun', 2018, 'P', 'Jawa Tengah', 'Kota Semarang'],
       ['Vicky Ardiansyah', 2020, 'L', 'DKI Jakarta', 'Jakarta Selatan'], ['Wardah Salsabila', 2010, 'P', 'DKI Jakarta', 'Jakarta Timur'],
       ['Yusron Habibi', 2012, 'L', 'Bali', 'Kota Denpasar'], ['Zulfa Karimah', 2015, 'P', 'Kalimantan Selatan', 'Kota Banjarmasin'],
-    ].map(([name, year, sex, prov, city], i) => ({ id: 'a' + (i + 1), name, year, sex, prov, city }));
+      ['Anisa Rohmah', 2021, 'P', 'Jawa Timur', 'Kab. Pasuruan', 'menunggu'], ['Bahrudin Yusuf', 2016, 'L', 'Jawa Timur', 'Kab. Probolinggo', 'ditolak'],
+    ].map(([name, year, sex, prov, city, verif], i) => {
+      const username = name.toLowerCase().replace(/ /g, '.');
+      return { id: 'a' + (i + 1), name, year, sex, prov, city, username, email: username + '@contoh.test', phone: '08120000' + String(i + 1).padStart(4, '0'), verif: verif || 'disetujui', regNo: 'REG-2026-' + String(i + 1).padStart(4, '0'), rejectReason: verif === 'ditolak' ? 'Foto ijazah buram dan tahun lulus tidak terbaca.' : '' };
+    });
 
     const events = [
       { id: 'e1', orgUnit: 'C1', cat: 'k2', title: 'Temu Alumni Cabang Pasuruan', desc: 'Silaturahmi, mauidhoh hasanah, dan pendataan alumni lintas angkatan.', start: hours(-1), end: hours(5), rsvp: hours(-3), loc: 'Aula Balai Desa Kraton, Kab. Pasuruan', status: 'dibuka' },
@@ -305,7 +309,7 @@
     ].map(([a, text, i, d], n) => ({ id: 'nu' + n, read: false, target: 'alumni:' + a, text, link: '#/undangan/' + i, at: ago(d) })));
 
     const DB = {
-      v: 4,
+      v: 5,
       ctx: { role: 'pelapor', unit: 'Y1', person: 'k1', alumni: 'a1', publikasi: '', teknis: '' },
       alumni, events, invites,
       ui: { filters: {}, tab: 'ringkas', tabFor: null, form: null, notes: true },

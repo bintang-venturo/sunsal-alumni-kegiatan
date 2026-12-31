@@ -10,7 +10,7 @@ const iso = d => { const x = new Date(Date.now() + d * 864e5); return x.getFullY
 
 // semua halaman bisa dibuka semua peran tanpa error dan tanpa nilai bocor
 const routes = ['', 'dashboard', 'laporan', 'laporan/baru', 'laporan/r1', 'laporan/r5', 'konfirmasi', 'riwayat', 'notifikasi', 'organisasi', 'kategori', 'akun', 'penunjukan', 'pengaturan', 'audit', 'terbit', 'publik', 'publik/r8', 'peta',
-  'acara', 'acara/baru', 'acara/e1', 'acara/e1/edit', 'acara/e1/undang', 'acara/e6/undang', ...['e1', 'e2', 'e3', 'e4', 'e5', 'e6'].flatMap(e => ['acara/' + e, 'acara/' + e + '/peserta', 'acara/' + e + '/kehadiran']), 'scan', 'scan/e1', 'scan/e3', 'undangan', 'undangan/i1', 'undangan/i13'];
+  'acara', 'acara/baru', 'acara/e1', 'acara/e1/edit', 'acara/e1/undang', 'acara/e6/undang', ...['e1', 'e2', 'e3', 'e4', 'e5', 'e6'].flatMap(e => ['acara/' + e, 'acara/' + e + '/peserta', 'acara/' + e + '/kehadiran']), 'scan', 'scan/e1', 'scan/e3', 'undangan', 'undangan/i1', 'undangan/i13', 'masuk', 'verifikasi'];
 ['admin', 'pusat', 'publikasi', 'approver', 'pelapor', 'teknis', 'alumni', 'publik'].forEach(role => routes.forEach(r => {
   S.ctx.role = role;
   const html = W.resolve(r.split('/').filter(Boolean));
@@ -87,4 +87,20 @@ assert.equal(W.validateEv(ok, true).length, 0);
 assert.equal(W.validateEv({ ...ok, end: ok.start }, true).length, 1);
 assert.equal(W.validateEv({ ...ok, rsvp: iso(4) + 'T08:00' }, true).length, 1);
 assert.equal(W.validateEv({ ...ok, rsvp: iso(-1) + 'T08:00' }, true).length, 1);
+// login alumni
+const masuk = (id, pw) => { S.ctx.role = 'publik'; return W.login(id, pw); };
+['arif.rahmatullah', ' ARIF.Rahmatullah@contoh.test ', '081200000001', '+62 812-0000-0001'].forEach(x => { assert.equal(masuk(x, 'alumni123'), '', x); assert(S.ctx.role === 'alumni' && S.ctx.alumni === 'a1'); });
+assert(/wajib/.test(masuk('', 'x')) && /wajib/.test(masuk('a', '')));
+S.ctx.role = 'publik';
+assert(W.resolve(['undangan', 'i13']).includes('Masuk dulu'));
+// belum terverifikasi: semua halaman alumni menjadi Status Verifikasi
+assert.equal(masuk('bahrudin.yusuf', 'alumni123'), '');
+['undangan', 'undangan/i13', 'notifikasi', 'laporan'].forEach(r => assert(W.resolve(r.split('/')).includes('Alasan penolakan'), r));
+S.ctx.role = 'admin';
+assert(!W.resolve(['acara', 'e2', 'undang']).includes('Bahrudin'));
+// pesan salah sama untuk akun ada / tidak ada, lalu terkunci
+assert.equal(masuk('arif.rahmatullah', 'salah'), masuk('tidak.ada', 'salah'));
+['', '', ''].forEach(() => masuk('arif.rahmatullah', 'salah'));
+assert.equal(masuk('arif.rahmatullah', 'alumni123'), 'lock');
+assert.equal(S.ctx.role, 'publik');
 console.log('OK');

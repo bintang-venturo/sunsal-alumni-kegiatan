@@ -1,7 +1,7 @@
 /* Wireframe klikabel — Sistem Pelaporan Kegiatan Alumni Sunsal */
 (function (g) {
   'use strict';
-  const LS = 'sunsal-wf-v4';
+  const LS = 'sunsal-wf-v5';
   let S;
 
   /* ================= util ================= */
@@ -25,7 +25,7 @@
   }
 
   function load() {
-    try { const raw = localStorage.getItem(LS); if (raw) { const x = JSON.parse(raw); if (x && x.v === 4) { S = x; return; } } } catch (e) { /* abaikan */ }
+    try { const raw = localStorage.getItem(LS); if (raw) { const x = JSON.parse(raw); if (x && x.v === 5) { S = x; return; } } } catch (e) { /* abaikan */ }
     S = g.makeSeed();
   }
   function save() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { /* abaikan */ } }
@@ -53,13 +53,14 @@
     approver: 'Approver tingkat unit. Memproses antrean sesuai tahap dan unitnya: setujui, minta revisi, atau tolak.',
     pelapor: 'Membuat laporan realisasi untuk unitnya, menanggapi revisi, dan mengonfirmasi keterlibatan sebagai unit pendukung.',
     teknis: 'Mencatat alumni yang masuk ke area acara lewat QR, kode, atau manual, untuk acara unitnya dan unit di bawahnya.',
-    alumni: 'Menerima undangan acara, menjawab Bersedia / Tidak Bersedia, dan membawa QR ke acara.',
+    alumni: 'Masuk lewat halaman login. Menerima undangan acara, menjawab Bersedia / Tidak Bersedia, dan membawa QR ke acara.',
     publik: 'Hanya melihat kegiatan yang sudah dipublikasikan.',
   };
   const USER_ROLES = ['Super Admin', 'Admin Publikasi', 'Approver Unit', 'Pelapor Unit', 'Admin Teknis'];
   const ROLE_HOME = { publik: 'publik', teknis: 'scan', alumni: 'undangan' };
   const UNIT_ROLE = { publikasi: 'Admin Publikasi', teknis: 'Admin Teknis' };
-  const homeOf = role => ROLE_HOME[role] || 'dashboard';
+  const unverified = () => S.ctx.role === 'alumni' && AL(S.ctx.alumni).verif !== 'disetujui';
+  const homeOf = role => (role === 'alumni' && AL(S.ctx.alumni).verif !== 'disetujui' ? 'verifikasi' : ROLE_HOME[role] || 'dashboard');
   const APPROVED = ['disetujui', 'siap', 'publik', 'arsip'];
 
   const U = id => S.units.find(u => u.id === id) || { id, name: '?', level: '?', prov: '', city: '' };
@@ -421,6 +422,7 @@
     alumni: [['h', 'Menu alumni'], ['undangan', 'Undangan Saya', 1], ['notifikasi', 'Notifikasi', 2], ['h', 'Lainnya'], ['publik', 'Halaman Publik']],
     publik: [['publik', 'Kegiatan Alumni']],
   };
+  const NAV_UNVERIFIED = [['h', 'Menu alumni'], ['verifikasi', 'Status Verifikasi', 1], ['h', 'Lainnya'], ['publik', 'Halaman Publik']];
   function navCount(key) {
     const c = S.ctx;
     if (key === 'konfirmasi') return pendingConfirm(c.unit).length;
@@ -442,7 +444,7 @@
     }
     if (c.role === 'pusat') extra = '<label>Sebagai <select data-ctx="person">' + opt(S.central.filter(p => !p.deletedAt).map(p => [p.id, p.name + ' — ' + p.type + (centralActive(p) ? '' : ' (' + period(p.start, p.end).toLowerCase() + ')')]), c.person) + '</select></label>';
     if (UNIT_ROLE[c.role]) extra = '<label>Sebagai <select data-ctx="' + c.role + '">' + opt(roleUsers(c.role).map(x => [x.id, x.name + ' — ' + U(x.unit).name]), c[c.role]) + '</select></label>';
-    if (c.role === 'alumni') extra = '<label>Sebagai <select data-ctx="alumni">' + opt(S.alumni.map(a => [a.id, a.name + ' — ' + a.year]), c.alumni) + '</select></label>';
+    if (c.role === 'alumni') extra = '<label>Sebagai <select data-ctx="alumni">' + opt(S.alumni.map(a => [a.id, a.name + ' — ' + (a.verif === 'disetujui' ? a.year : a.verif)]), c.alumni) + '</select></label>';
     return '<div class="wfbar"><span class="wf-tag">WIREFRAME</span>' +
       '<label>Lihat sebagai <select data-ctx="role">' + opt(Object.entries(ROLES).map(([k, l], i) => [k, (i + 1) + '. ' + l]), c.role) + '</select></label>' + extra +
       '<span class="wf-sp"></span>' +
@@ -455,15 +457,15 @@
   function header() {
     const m = me(), n = navCount('notifikasi');
     const right = S.ctx.role === 'publik'
-      ? '<button class="btn sm" data-act="login">Masuk</button>'
-      : '<a class="bell" href="#/notifikasi" aria-label="Notifikasi">🔔' + (n ? '<i>' + n + '</i>' : '') + '</a><div class="who"><span class="avatar">' + esc(m.name[0]) + '</span><span><b>' + esc(m.name) + '</b><small>' + esc(m.title) + '</small></span></div>';
+      ? (parse()[0] === 'masuk' ? '' : '<button class="btn sm" data-act="login">Masuk</button>')
+      : '<a class="bell" href="#/notifikasi" aria-label="Notifikasi">🔔' + (n ? '<i>' + n + '</i>' : '') + '</a><div class="who"><span class="avatar">' + esc(m.name[0]) + '</span><span><b>' + esc(m.name) + '</b><small>' + esc(m.title) + '</small></span></div>' + (S.ctx.role === 'alumni' ? '<button class="btn sm" data-act="logout">Keluar</button>' : '');
     return '<header class="top"><button class="burger" data-act="menu" aria-label="Menu">☰</button><a class="logo" href="#/"><span class="logo-box">LOGO</span><span><b>Sunsal Alumni</b><small>Pelaporan Kegiatan</small></span></a><div class="top-r">' + right + '</div></header>';
   }
 
   function sidebar(route) {
     const cur = route.join('/') || homeOf(S.ctx.role);
     const ri = Object.keys(ROLES).indexOf(S.ctx.role) + 1;
-    return '<aside class="side"><div class="side-role">' + ri + '. ' + ROLES[S.ctx.role] + '</div><nav>' + NAV[S.ctx.role].map(([k, l, num]) => {
+    return '<aside class="side"><div class="side-role">' + ri + '. ' + ROLES[S.ctx.role] + '</div><nav>' + (unverified() ? NAV_UNVERIFIED : NAV[S.ctx.role]).map(([k, l, num]) => {
       if (k === 'h') return '<div class="nav-h">' + l + '</div>';
       const on = cur === k || (k !== 'laporan/baru' && cur.startsWith(k + '/') && !(k === 'laporan' && cur === 'laporan/baru'));
       const n = navCount(k);
@@ -478,7 +480,10 @@
     const role = S.ctx.role;
     const a = p[0] || homeOf(role);
     const only = (roles, fn) => (roles.includes(role) ? fn() : denied());
+    if (unverified() && !['publik', 'peta'].includes(a)) return pgVerifikasi();
+    if (role === 'publik' && a === 'undangan') return pgLogin(p.join('/'));
     switch (a) {
+      case 'masuk': return role === 'publik' ? pgLogin() : '<div class="blocked"><h2>Anda sudah masuk</h2><p>Sebagai ' + esc(me().name) + '.</p><a class="btn primary" href="#/' + homeOf(role) + '">Ke halaman utama</a></div>';
       case 'dashboard': return HOME[role] ? HOME[role]() : pgPublicList();
       case 'laporan':
         if (p[1] === 'baru') return only(['pelapor'], () => pgForm(null));
@@ -1328,11 +1333,11 @@
       '<div class="acts pick-bar"><button class="btn sm" data-act="und-all"' + (rows.length ? '' : ' disabled') + '>Pilih semua hasil filter (' + rows.length + ')</button><button class="btn sm ghost" data-act="und-none"' + (ids.length ? '' : ' disabled') + '>Kosongkan pilihan</button></div>' +
       table(['No.', 'Nama', 'Angkatan', 'Domisili', 'Jenis kelamin'], pg.view.map((a, n) => [pg.start + n + 1, '<label class="chk"><input type="checkbox" data-pick="' + a.id + '"' + (ids.includes(a.id) ? ' checked' : '') + '> <b>' + esc(a.name) + '</b></label>', a.year, esc(a.city + ', ' + a.prov), SEX[a.sex]]), 'Tidak ada alumni yang cocok, atau semuanya sudah diundang.') + pg.html + '</section>' +
       '<div class="form-nav"><span><b>' + ids.length + '</b> alumni terpilih</span><button class="btn primary" data-act="und-go"' + (ids.length ? '' : ' disabled') + '>Undang ' + ids.length + ' alumni</button></div>' +
-      note(INVS(id).length + ' alumni yang sudah diundang tidak ditampilkan. Pilihan tetap tersimpan saat filter diganti, jadi beberapa filter bisa digabung. Filter memakai domisili karena alumni tidak terhubung ke unit organisasi.');
+      note(INVS(id).length + ' alumni yang sudah diundang tidak ditampilkan. Pilihan tetap tersimpan saat filter diganti, jadi beberapa filter bisa digabung. Filter memakai domisili karena alumni tidak terhubung ke unit organisasi. Hanya alumni yang sudah terverifikasi yang bisa diundang.');
   }
   function undangRows(id) {
     const st = F('und'), has = new Set(INVS(id).map(i => i.al)), q = (st.q || '').toLowerCase();
-    return S.alumni.filter(a => !has.has(a.id) && (!q || a.name.toLowerCase().includes(q)) && (!st.prov || a.prov === st.prov) && (!st.city || a.city === st.city) &&
+    return S.alumni.filter(a => a.verif === 'disetujui' && !has.has(a.id) && (!q || a.name.toLowerCase().includes(q)) && (!st.prov || a.prov === st.prov) && (!st.city || a.city === st.city) &&
       (!st.y1 || a.year >= +st.y1) && (!st.y2 || a.year <= +st.y2) && (!st.sex || a.sex === st.sex));
   }
 
@@ -1347,6 +1352,60 @@
       '<p class="print-only">Dicetak ' + fdt(now()) + ' oleh ' + esc(me().name) + '</p>' +
       note('Hadir = Bersedia yang datang + Hadir tanpa konfirmasi. "Bersedia, belum datang" berubah menjadi "tidak datang" setelah acara Selesai. Cetak memuat semua nama pada kelompok terpilih, tanpa pagination.') +
       note('Alumni yang belum menjawab atau menjawab Tidak bersedia lalu datang dihitung sebagai Hadir tanpa konfirmasi. Jawaban aslinya tidak diubah.');
+  }
+
+  /* ---------- alumni: masuk & status verifikasi ---------- */
+  const DEMO_PW = 'alumni123'; // kata sandi contoh untuk semua akun alumni di wireframe
+  const LOGIN_MAX = 5, LOGIN_LOCK = 60;
+  const L0 = () => (S.ui.login = S.ui.login || { id: '', err: '', n: 0, until: 0 });
+  const lockLeft = () => Math.max(0, Math.ceil((L0().until - Date.now()) / 1000));
+  const phoneKey = t => t.replace(/[^0-9]/g, '').replace(/^62/, '0');
+  function findAlumni(id) {
+    const t = String(id).trim().toLowerCase();
+    return S.alumni.find(a => a.username === t || a.email === t || (/^[+0-9 -]+$/.test(t) && a.phone === phoneKey(t)));
+  }
+  // Mengembalikan pesan error, atau '' bila berhasil masuk.
+  function login(id, pw) {
+    const st = L0();
+    st.id = String(id).trim();
+    if (lockLeft()) return 'lock';
+    if (!st.id) return 'Email, username, atau no HP wajib diisi.';
+    if (!pw) return 'Kata sandi wajib diisi.';
+    const a = findAlumni(st.id);
+    if (!a || pw !== DEMO_PW) {
+      st.n += 1;
+      if (st.n >= LOGIN_MAX) { st.n = 0; st.until = Date.now() + LOGIN_LOCK * 1000; return 'lock'; }
+      return 'Login atau kata sandi salah.';
+    }
+    S.ctx.role = 'alumni'; S.ctx.alumni = a.id; S.ui.login = null; S.ui.form = null;
+    return '';
+  }
+  const lockText = () => 'Terlalu banyak percobaan. Silakan tunggu ' + lockLeft() + ' detik lagi.';
+  function pgLogin(ret) {
+    const st = L0(), lock = lockLeft();
+    if (!lock && st.err === 'lock') st.err = '';
+    const demo = [['a1', 'Terverifikasi'], ['a25', 'Menunggu verifikasi'], ['a26', 'Ditolak']];
+    return '<section class="auth card"><div class="auth-brand"><span class="logo-box">LOGO</span><b>Sunsal Alumni</b><span class="muted">Portal alumni</span></div><form class="auth-form"><h1>Masuk ke akun anda</h1>' +
+      (ret ? alertBox('Masuk dulu untuk membuka undangan Anda.') : '') +
+      '<div role="alert">' + (lock || st.err ? '<div class="alert warn" id="lg-err">' + (lock ? lockText() : esc(st.err)) + '</div>' : '') + '</div>' +
+      fld('Email / Username / No HP', '<input id="lg-id" value="' + esc(st.id) + '" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="nama@contoh.test / nama.anda / 0812…">') +
+      '<div class="field"><label for="lg-pw"><span>Kata Sandi</span></label><span class="pw"><input type="password" id="lg-pw" autocomplete="current-password"><button type="button" class="btn sm ghost" data-act="pw-show" aria-pressed="false">Tampilkan</button></span></div>' +
+      '<a class="auth-forgot" href="#" data-act="export" data-t="halaman Lupa Kata Sandi (reset lewat WhatsApp)">Lupa Kata Sandi?</a>' +
+      '<button class="btn primary wide" id="lg-go" data-act="login-go" data-ret="' + esc(ret || '') + '"' + (lock ? ' disabled' : '') + '>Masuk</button>' +
+      '<div class="auth-or"><span>Belum memiliki akun?</span></div><button type="button" class="btn wide" data-act="export" data-t="halaman Daftar Alumni">Daftar Alumni</button>' +
+      '<a class="auth-pub" href="#/publik">Lihat kegiatan alumni (tanpa login)</a></form></section>' +
+      (S.ui.notes ? '<section class="card"><h3>Akun contoh (hanya di wireframe)</h3><p class="muted">Kata sandi semua akun: <b class="mono">' + DEMO_PW + '</b></p>' +
+        table(['Nama', 'Email', 'No HP', 'Status akun', ''], demo.map(([id, l]) => { const a = AL(id); return ['<b>' + esc(a.name) + '</b>', esc(a.email), a.phone, l, '<button class="btn sm" data-act="login-fill" data-id="' + id + '">Isi form</button>']; })) + '</section>' : '') +
+      note('Halaman login sama untuk alumni dan akun internal; wireframe ini hanya mencontohkan akun alumni. Peran internal tetap dipilih lewat bilah WIREFRAME. Pesan salah tidak menyebut apakah akunnya ada. Setelah ' + LOGIN_MAX + ' kali salah, login dikunci ' + LOGIN_LOCK + ' detik.') +
+      note('Setelah masuk: alumni terverifikasi ke <b>Undangan Saya</b>, atau langsung ke undangan bila datang dari tautan undangan. Alumni yang belum terverifikasi hanya ke <b>Status Verifikasi</b>. Daftar Alumni dan Lupa Kata Sandi memakai halaman yang sudah ada di aplikasi.');
+  }
+  function pgVerifikasi() {
+    const a = AL(S.ctx.alumni), no = a.verif === 'ditolak';
+    return pageHead('Status Verifikasi', esc(a.name)) + '<section class="card"><p>' + (no ? '<span class="tag no">✕ Ditolak</span>' : '<span class="tag wait">◷ Menunggu verifikasi</span>') + '</p>' +
+      '<dl class="kv"><dt>No. Registrasi</dt><dd class="mono">' + a.regNo + '</dd><dt>Angkatan</dt><dd>' + a.year + '</dd><dt>Domisili</dt><dd>' + esc(a.city + ', ' + a.prov) + '</dd></dl>' +
+      (no ? alertBox('<b>Alasan penolakan</b><p>' + esc(a.rejectReason) + '</p>') + '<p>Perbaiki data di Profil Saya sesuai alasan di atas, lalu klik Simpan & Ajukan Ulang.</p>' : '<p>Pendaftaran Anda sedang diverifikasi admin. Sambil menunggu, Anda bisa melengkapi atau memperbaiki data di Profil Saya.</p>') +
+      '<button class="btn primary" data-act="export" data-t="halaman Profil Saya">Ubah Profil</button></section>' +
+      note('Alumni yang belum terverifikasi tidak bisa membuka Undangan Saya dan tidak muncul di daftar alumni yang bisa diundang. Halaman Profil Saya sudah ada di aplikasi.');
   }
 
   /* ---------- alumni: undangan saya ---------- */
@@ -1685,6 +1744,8 @@
     ['Pelapor mencoba menyetujui laporannya sendiri', 'pusat', 'Y1', 'k2', '#/laporan/r5', 'Umar Faruq adalah pelapor sekaligus pejabat ditunjuk, sehingga diblokir.'],
     ['Pejabat approver Pusat sudah tidak aktif', 'pusat', 'Y1', 'k3', '#/dashboard', 'Antrean kosong dan muncul peringatan.'],
     ['Admin Publikasi mengundang alumni lewat filter', 'publikasi', 'Y1', 'k1', '#/acara/e2/undang', 'Saring domisili / angkatan, pilih, lalu undang.'],
+    ['Alumni login dari tautan undangan', 'publik', 'Y1', 'k1', '#/undangan/i13', 'Diminta masuk dulu, lalu langsung ke undangannya. Pakai akun contoh Arif Rahmatullah.'],
+    ['Alumni belum terverifikasi masuk', 'alumni', 'Y1', 'k1', '#/verifikasi', 'Hanya melihat Status Verifikasi dan alasan penolakan.', 'a26'],
     ['Alumni menjawab undangan', 'alumni', 'Y1', 'k1', '#/undangan/i13', 'Pilih Bersedia, lalu QR dan kode muncul.', 'a1'],
     ['Admin Teknis scan di pintu masuk', 'teknis', 'Y1', 'k1', '#/scan/e1', 'Coba QR sah, scan ulang, acara lain, dan catat manual.'],
     ['Scan sebelum acara berlangsung', 'teknis', 'Y1', 'k1', '#/scan/e6', 'Ditolak: Acara belum berlangsung.'],
@@ -1708,7 +1769,16 @@
   const ACT = {
     menu: () => document.body.classList.toggle('nav-open'),
     close: closeModal,
-    login: () => { S.ctx.role = 'pelapor'; go('#/dashboard'); },
+    login: () => { S.ui.login = null; go('#/masuk'); },
+    logout: () => { S.ctx.role = 'publik'; S.ui.login = null; toast('Anda sudah keluar'); go('#/masuk'); },
+    'login-go': el => {
+      const err = login(val('lg-id'), val('lg-pw'));
+      if (!err) { toast('Selamat datang, ' + me().name); go('#/' + (el.dataset.ret && !unverified() ? el.dataset.ret : homeOf('alumni'))); return; }
+      L0().err = err; render(); lockTick();
+      if (err !== 'lock') document.getElementById(L0().id ? 'lg-pw' : 'lg-id').focus();
+    },
+    'login-fill': el => { document.getElementById('lg-id').value = AL(el.dataset.id).email; document.getElementById('lg-pw').value = DEMO_PW; document.getElementById('lg-id').scrollIntoView({ block: 'center' }); },
+    'pw-show': el => { const i = document.getElementById('lg-pw'), on = i.type === 'password'; i.type = on ? 'text' : 'password'; el.textContent = on ? 'Sembunyikan' : 'Tampilkan'; el.setAttribute('aria-pressed', on); },
     reset: () => { if (confirm('Kembalikan semua data wireframe ke kondisi awal?')) { try { localStorage.removeItem(LS); } catch (e) { /* abaikan */ } S = g.makeSeed(); go('#/dashboard'); toast('Data direset'); } },
     scn: modalScn,
     'scn-go': el => { const s = SCN[+el.dataset.i]; S.ctx.role = s[1]; S.ctx.unit = s[2]; S.ctx.person = s[3]; if (s[6]) S.ctx.alumni = s[6]; S.ui.form = null; closeModal(); go(s[4]); },
@@ -1904,6 +1974,16 @@
   };
   // Di HP hasil scan ada di atas area kamera, jadi harus digulir ke layar.
   const showScan = () => { const el = document.querySelector('.scan-res'); if (el) el.scrollIntoView({ block: 'center' }); };
+  let lockT;
+  // Hitung mundur kunci login tanpa merender ulang, supaya isian tidak hilang.
+  function lockTick() {
+    clearInterval(lockT);
+    lockT = setInterval(() => {
+      const box = document.getElementById('lg-err'), b = document.getElementById('lg-go');
+      if (!b || !lockLeft()) { clearInterval(lockT); if (b && box && b.disabled) { b.disabled = false; box.remove(); L0().err = ''; } return; }
+      if (box) box.textContent = lockText();
+    }, 1000);
+  }
   function newReport() {
     const r = stamp({ id: 'r' + Date.now(), no: nextNo(), orgUnit: S.ctx.unit, reporter: me().name, status: 'draft', approvals: [], versions: [], version: 0, pub: {}, chain: null, step: 0, involved: [], areas: [], photos: [], breakdown: [], pc: {}, pic: {} });
     S.reports.unshift(r); audit(r, 'Buat draft', '');
@@ -1935,11 +2015,11 @@
           if (t.value === 'approver' && S.ctx.unit === 'P') S.ctx.unit = 'Y1';
           if (UNIT_ROLE[t.value] && !roleUsers(t.value).some(x => x.id === S.ctx[t.value])) S.ctx[t.value] = (roleUsers(t.value)[0] || {}).id || '';
           S.ui.form = null;
-          location.hash = '#/' + homeOf(t.value);
+          S.ui.login = null; location.hash = '#/' + homeOf(t.value);
         }
         if (ds.ctx === 'unit' || ds.ctx === 'person') { S.ui.form = null; if (!/^#\/(dashboard|laporan|konfirmasi|riwayat|notifikasi|peta)?$/.test(location.hash)) location.hash = '#/dashboard'; }
         if (UNIT_ROLE[ds.ctx]) { S.ui.form = null; const h = location.hash.match(/^#\/(acara|scan)\//); if (h) location.hash = '#/' + h[1]; }
-        if (ds.ctx === 'alumni' && location.hash.startsWith('#/undangan/')) location.hash = '#/undangan';
+        if (ds.ctx === 'alumni') location.hash = '#/' + homeOf('alumni');
         render(); return;
       }
       if (ds.f !== undefined && S.ui.form) {
@@ -1966,8 +2046,8 @@
   }
 
   /* ================= start ================= */
-  g.__wf = { get S() { return S; }, resolve, load, ACT, decide, submit, finalize, confirmInvolvement, validate, similar, delGuard, invite, openEvent, answer, checkIn, markIn, cancelIn, attStats, validateEv, period, holderNames };
+  g.__wf = { get S() { return S; }, resolve, load, ACT, decide, submit, finalize, confirmInvolvement, validate, similar, delGuard, invite, openEvent, answer, checkIn, markIn, cancelIn, login, findAlumni, attStats, validateEv, period, holderNames };
   if (typeof document !== 'undefined' && document.getElementById && document.getElementById('app')) {
-    load(); bind(); render();
+    load(); bind(); render(); lockTick();
   }
 })(typeof window !== 'undefined' ? window : globalThis);
