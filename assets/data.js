@@ -32,6 +32,9 @@
       { id: 'Y1', name: 'Rayon Kalirejo', level: 'Rayon', parent: 'R1', prov: 'Jawa Timur', city: 'Kab. Pasuruan', status: 'Aktif', pelapor: 'Ahmad Fauzi', approver: 'Abdul Karim' },
       { id: 'Y2', name: 'Rayon Ngempit', level: 'Rayon', parent: 'R1', prov: 'Jawa Timur', city: 'Kab. Pasuruan', status: 'Aktif', pelapor: 'Mustofa', approver: 'Hamdan' },
       { id: 'Y3', name: 'Rayon Kalianyar', level: 'Rayon', parent: 'R2', prov: 'Jawa Timur', city: 'Kab. Pasuruan', status: 'Aktif', pelapor: 'Faizah', approver: 'Nasrullah' },
+      // contoh unit tanpa approver yang berlaku, dan unit nonaktif
+      { id: 'R4', name: 'Ranting Gempol', level: 'Ranting', parent: 'C1', prov: 'Jawa Timur', city: 'Kab. Pasuruan', status: 'Aktif', pelapor: 'Wahyudi Santoso', approver: null },
+      { id: 'Y4', name: 'Rayon Tambakan', level: 'Rayon', parent: 'R2', prov: 'Jawa Timur', city: 'Kab. Pasuruan', status: 'Nonaktif', pelapor: null, approver: null },
     ];
     const U = id => units.find(u => u.id === id);
     const chainOf = id => { const a = []; let u = id; while (u) { a.push(u); u = U(u).parent; } return a; };
@@ -251,15 +254,67 @@
       { target: 'pelapor:C2', text: 'Laporan "Seminar Pendidikan Karakter…" disetujui final oleh Pusat.', link: '#/laporan/r7', at: ago(1) },
     ].map((n, i) => Object.assign({ id: 'n' + i, read: false }, n));
 
+    /* ---------- acara, alumni, undangan ---------- */
+    const P2 = n => String(n).padStart(2, '0');
+    const local = d => d.getFullYear() + '-' + P2(d.getMonth() + 1) + '-' + P2(d.getDate()) + 'T' + P2(d.getHours()) + ':' + P2(d.getMinutes());
+    const at = (days, hm) => local(new Date(Date.now() + days * DAY)).slice(0, 11) + hm;
+    const hours = h => { const d = new Date(Date.now() + h * 36e5); d.setMinutes(0, 0, 0); return local(d); };
+    const alumni = [
+      ['Arif Rahmatullah', 2008, 'L', 'Jawa Timur', 'Kab. Pasuruan'], ['Nurul Fadhilah', 2010, 'P', 'Jawa Timur', 'Kab. Pasuruan'],
+      ['Bagus Setiawan', 2010, 'L', 'Jawa Timur', 'Kab. Pasuruan'], ['Dewi Masruroh', 2012, 'P', 'Jawa Timur', 'Kota Pasuruan'],
+      ['Eko Wahyudi', 2012, 'L', 'Jawa Timur', 'Kab. Pasuruan'], ['Fitri Handayani', 2015, 'P', 'Jawa Timur', 'Kab. Pasuruan'],
+      ['Ghofur Maulana', 2005, 'L', 'Jawa Timur', 'Kab. Probolinggo'], ['Hanik Mufidah', 2015, 'P', 'Jawa Timur', 'Kab. Probolinggo'],
+      ['Ilham Nugroho', 2008, 'L', 'Jawa Timur', 'Kab. Probolinggo'], ['Jamilah Azizah', 2018, 'P', 'Jawa Timur', 'Kota Surabaya'],
+      ['Kholilur Rozi', 2018, 'L', 'Jawa Timur', 'Kota Surabaya'], ['Lina Marfuah', 2005, 'P', 'Jawa Timur', 'Kota Surabaya'],
+      ['Miftah Farid', 2010, 'L', 'Jawa Timur', 'Kab. Pasuruan'], ['Novi Khoiriyah', 2020, 'P', 'Jawa Timur', 'Kab. Pasuruan'],
+      ['Oki Prasetyo', 2020, 'L', 'Jawa Timur', 'Kota Pasuruan'], ['Qomariyah', 2008, 'P', 'Jawa Timur', 'Kab. Probolinggo'],
+      ['Rahmat Hidayat', 2012, 'L', 'Jawa Barat', 'Kab. Bandung'], ['Silvi Nuraini', 2015, 'P', 'Jawa Barat', 'Kota Bandung'],
+      ['Tono Suhartono', 2005, 'L', 'Jawa Barat', 'Kab. Bandung'], ['Ulfa Zahrotun', 2018, 'P', 'Jawa Tengah', 'Kota Semarang'],
+      ['Vicky Ardiansyah', 2020, 'L', 'DKI Jakarta', 'Jakarta Selatan'], ['Wardah Salsabila', 2010, 'P', 'DKI Jakarta', 'Jakarta Timur'],
+      ['Yusron Habibi', 2012, 'L', 'Bali', 'Kota Denpasar'], ['Zulfa Karimah', 2015, 'P', 'Kalimantan Selatan', 'Kota Banjarmasin'],
+    ].map(([name, year, sex, prov, city], i) => ({ id: 'a' + (i + 1), name, year, sex, prov, city }));
+
+    const events = [
+      { id: 'e1', orgUnit: 'C1', cat: 'k2', title: 'Temu Alumni Cabang Pasuruan', desc: 'Silaturahmi, mauidhoh hasanah, dan pendataan alumni lintas angkatan.', start: hours(-1), end: hours(5), rsvp: hours(-3), loc: 'Aula Balai Desa Kraton, Kab. Pasuruan', status: 'dibuka' },
+      { id: 'e2', orgUnit: 'W1', cat: 'k4', title: 'Seminar Ekonomi Umat Jawa Timur', desc: 'Seminar dan jejaring usaha alumni.', start: at(12, '08:00'), end: at(12, '14:00'), rsvp: at(9, '21:00'), loc: 'Gedung Serbaguna Pasuruan', status: 'dibuka' },
+      { id: 'e6', orgUnit: 'R1', cat: 'k5', title: 'Musyawarah Alumni Ranting Kraton', desc: 'Penyusunan program kerja ranting.', start: at(2, '19:30'), end: at(2, '22:00'), rsvp: at(-1, '21:00'), loc: 'Musholla Al-Hikmah, Kraton', status: 'dibuka' },
+      { id: 'e4', orgUnit: 'P', cat: 'k2', title: 'Temu Alumni Nasional 2027', desc: '', start: at(120, '07:00'), end: at(120, '17:00'), rsvp: at(100, '21:00'), loc: 'Lapangan Utama Yayasan', status: 'draft' },
+      { id: 'e3', orgUnit: 'C2', cat: 'k1', title: 'Pengajian Akbar Alumni Probolinggo', desc: 'Pengajian akbar dan doa bersama.', start: at(-14, '08:00'), end: at(-14, '11:30'), rsvp: at(-16, '21:00'), loc: 'Masjid Agung Kraksaan', status: 'selesai' },
+      { id: 'e5', orgUnit: 'C3', cat: 'k4', title: 'Pelatihan Pemasaran Digital Alumni Bandung', desc: '', start: at(6, '09:00'), end: at(6, '15:00'), rsvp: at(4, '21:00'), loc: 'Balai Latihan Kerja Bandung', status: 'batal', cancelNote: 'Tempat tidak tersedia. Jadwal pengganti diinformasikan kemudian.' },
+    ];
+
+    const CH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    const code = n => { let x = (n + 11) * 48271, c = ''; for (let i = 0; i < 6; i++) { x = x * 16807 % 2147483647; c += CH[x % CH.length]; } return 'SA-' + c; };
+    const invites = [];
+    // [no alumni, jawaban, menit masuk (e1: sekian menit lalu; e3: sekian menit setelah mulai), cara]
+    const addInv = (ev, rows) => rows.forEach(([a, ans, min, via]) => {
+      const e = events.find(x => x.id === ev);
+      invites.push({
+        id: 'i' + (invites.length + 1), ev, al: 'a' + a, code: code(invites.length), ans: ans || null, ansAt: ans ? ago(ev === 'e3' ? 18 : 2, a) : null,
+        inAt: min == null ? null : new Date(ev === 'e3' ? +new Date(e.start) + min * 6e4 : Date.now() - min * 6e4).toISOString(), inBy: min == null ? null : ev === 'e3' ? 'Dimas Pratama' : 'Bahtiar Efendi', inVia: via || null,
+      });
+    });
+    addInv('e1', [[1, 'ya'], [2, 'ya', 14, 'QR'], [3, 'ya', 9, 'Kode'], [4, 'ya'], [5, 'tidak'], [6, null], [7, 'ya'], [8, null], [9, 'tidak'], [13, null, 5, 'Manual'], [14, 'ya'], [15, null]]);
+    addInv('e2', [[1, null], [2, 'ya'], [7, null], [10, 'ya'], [11, null], [12, 'tidak']]);
+    addInv('e6', [[1, 'ya'], [2, null], [5, 'tidak'], [13, 'ya']]);
+    addInv('e3', [[7, 'ya', -12, 'QR'], [8, 'ya', -5, 'QR'], [9, 'ya'], [16, 'ya', 4, 'Kode'], [1, 'tidak'], [3, 'ya', 10, 'QR'], [6, null, 15, 'Manual'], [10, null], [11, 'ya'], [12, 'tidak']]);
+    addInv('e5', [[17, 'ya'], [18, null], [19, null]]);
+    notifs.push(...[
+      ['a1', 'Undangan acara: Seminar Ekonomi Umat Jawa Timur. Mohon jawab sebelum batas konfirmasi.', 'i13', 2], ['a6', 'Undangan acara: Temu Alumni Cabang Pasuruan. Mohon jawab sebelum batas konfirmasi.', 'i6', 5],
+      ['a17', 'Acara dibatalkan: Pelatihan Pemasaran Digital Alumni Bandung.', 'i33', 1],
+    ].map(([a, text, i, d], n) => ({ id: 'nu' + n, read: false, target: 'alumni:' + a, text, link: '#/undangan/' + i, at: ago(d) })));
+
     const DB = {
-      v: 2,
-      ctx: { role: 'pelapor', unit: 'Y1', person: 'k1' },
+      v: 4,
+      ctx: { role: 'pelapor', unit: 'Y1', person: 'k1', alumni: 'a1', publikasi: '', teknis: '' },
+      alumni, events, invites,
       ui: { filters: {}, tab: 'ringkas', tabFor: null, form: null, notes: true },
       units,
       central: [
-        { id: 'k1', name: 'Ali Murtadho', type: 'Ketua Umum', basis: 'SK Musyawarah Alumni No. 01/2025', start: '2025-01-01', end: '', status: 'Aktif' },
-        { id: 'k2', name: 'Umar Faruq', type: 'Pejabat Ditunjuk', basis: 'SK Ketua Umum No. 12/2026', start: '2026-07-01', end: '2027-06-30', status: 'Aktif' },
-        { id: 'k3', name: 'Bahrul Ulum', type: 'Pejabat Ditunjuk', basis: 'SK Ketua Umum No. 04/2026', start: '2026-01-01', end: '2026-06-30', status: 'Aktif' },
+        { id: 'k1', name: 'Ali Murtadho', type: 'Ketua Umum', basis: 'SK Musyawarah Alumni No. 01/2025', start: '2025-01-01', end: '' },
+        { id: 'k2', name: 'Umar Faruq', type: 'Pejabat Ditunjuk', basis: 'SK Ketua Umum No. 12/2026', start: '2026-07-01', end: '2027-06-30' },
+        { id: 'k3', name: 'Bahrul Ulum', type: 'Pejabat Ditunjuk', basis: 'SK Ketua Umum No. 04/2026', start: '2026-01-01', end: '2026-06-30' },
+        { id: 'k4', name: 'Salman Alfarisi', type: 'Pejabat Ditunjuk', basis: 'SK Ketua Umum No. 21/2026', start: '2027-07-01', end: '2028-06-30' },
       ],
       categories: [
         { id: 'k1', name: 'Pengajian & Kajian', desc: 'Pengajian rutin, kajian kitab, khotmil Quran', active: true },
@@ -295,19 +350,32 @@
     DB.categories.forEach((c, i) => M(c, 'Rina Marlina', ago(410 - i), i === 6 ? ago(20) : ago(400 - i)));
     DB.categories.push(M({ id: 'k8', name: 'Lomba (salah input)', desc: 'Duplikat kategori', active: false, deletedAt: ago(15), deletedBy: 'Rina Marlina', deleteNote: 'Duplikat' }, 'Rina Marlina', ago(16)));
     DB.partCats = DB.partCats.map((n, i) => M({ id: 'pc' + (i + 1), name: n, active: true }, 'Rina Marlina', ago(410 - i)));
-    DB.central.forEach(c => M(c, 'Rina Marlina', c.start + 'T02:00:00.000Z'));
+    DB.central.forEach(c => { const t = c.start + 'T02:00:00.000Z'; M(c, 'Rina Marlina', t < ago(10) ? t : ago(10)); });
+    DB.events.forEach((e, i) => M(e, 'Rina Marlina', ago(30 - i), ago(e.status === 'selesai' ? 13 : 4)));
+    DB.invites.forEach(i => {
+      M(i, 'Rina Marlina', ago(i.ev === 'e3' ? 25 : 5));
+      if (i.ans) { i.updatedBy = DB.alumni.find(a => a.id === i.al).name; i.updatedAt = i.ansAt; }
+      if (i.inAt) { i.updatedBy = i.inBy; i.updatedAt = i.inAt; }
+    });
 
     const users = [];
-    const add = (name, unit, role, from, until) => users.push(M({ id: 'us' + (users.length + 1), name, unit, role, from, until, status: 'Aktif' }, 'Rina Marlina', ago(400 - users.length)));
+    const add = (name, unit, role, from, until) => users.push(M({ id: 'us' + (users.length + 1), name, unit, role, from, until }, 'Rina Marlina', ago(400 - users.length)));
     DB.units.forEach(u => {
       if (u.pelapor) add(u.pelapor, u.id, 'Pelapor Unit', '2026-01-01', '');
       if (u.approver) add(u.approver, u.id, 'Approver Unit', '2025-01-01', '');
     });
-    DB.central.forEach(c => add(c.name, 'P', 'Approver Pusat', c.start, c.end));
+    // satu unit boleh punya beberapa approver; penugasan bisa terjadwal atau sudah berakhir
+    add('Mukhlis Anwar', 'C1', 'Approver Unit', '2026-06-01', '2027-12-31');
+    add('Taufiqur Rohman', 'R4', 'Approver Unit', '2027-07-01', '');
+    add('Hamid Zarkasyi', 'R4', 'Approver Unit', '2025-01-01', '2026-11-30');
     add('Rina Marlina', 'P', 'Super Admin', '2025-01-01', '');
     add('Fajar Shodiq', 'P', 'Admin Publikasi', '2025-01-01', '');
     add('Dimas Pratama', 'P', 'Admin Teknis', '2025-01-01', '');
+    add('Rofiatul Jannah', 'C1', 'Admin Publikasi', '2026-01-01', '');
+    add('Bahtiar Efendi', 'C1', 'Admin Teknis', '2026-01-01', '');
     DB.users = users;
+    DB.ctx.publikasi = users.find(x => x.role === 'Admin Publikasi').id;
+    DB.ctx.teknis = users.find(x => x.role === 'Admin Teknis').id;
 
     DB.reports.forEach(r => {
       const last = DB.audit.find(a => a.report === r.id);

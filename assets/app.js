@@ -1,7 +1,7 @@
 /* Wireframe klikabel — Sistem Pelaporan Kegiatan Alumni Sunsal */
 (function (g) {
   'use strict';
-  const LS = 'sunsal-wf-v2';
+  const LS = 'sunsal-wf-v4';
   let S;
 
   /* ================= util ================= */
@@ -25,7 +25,7 @@
   }
 
   function load() {
-    try { const raw = localStorage.getItem(LS); if (raw) { const x = JSON.parse(raw); if (x && x.v === 2) { S = x; return; } } } catch (e) { /* abaikan */ }
+    try { const raw = localStorage.getItem(LS); if (raw) { const x = JSON.parse(raw); if (x && x.v === 4) { S = x; return; } } } catch (e) { /* abaikan */ }
     S = g.makeSeed();
   }
   function save() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { /* abaikan */ } }
@@ -43,17 +43,23 @@
   // Urutan = tingkat akses, dari paling tinggi (Super Admin) sampai Pengunjung
   const ROLES = {
     admin: 'Super Admin (Admin Pusat)', pusat: 'Ketua Umum / Pejabat Pusat', publikasi: 'Admin Publikasi',
-    approver: 'Approver Unit (Wilayah–Rayon)', pelapor: 'Pelapor Unit', publik: 'Publik / Pengunjung',
+    approver: 'Approver Unit (Wilayah–Rayon)', pelapor: 'Pelapor Unit',
+    teknis: 'Admin Teknis Unit', alumni: 'Alumni', publik: 'Publik / Pengunjung',
   };
   const ROLE_DESC = {
     admin: 'Menyiapkan seluruh konfigurasi (menu 1–5), lalu memantau rekap, statistik, ekspor, dan audit trail. Tidak otomatis menjadi approver.',
     pusat: 'Approver tingkat Pusat. Menyetujui laporan Pusat dan laporan berjenjang yang sampai ke Pusat. Wajib punya penugasan aktif.',
-    publikasi: 'Menerbitkan laporan yang sudah disetujui final, mengatur ringkasan publik, privasi, dan foto, serta mengarsipkan.',
+    publikasi: 'Menerbitkan laporan yang sudah disetujui final, mengatur ringkasan publik, privasi, dan foto, serta mengarsipkan. Membuat dan mengelola acara, undangan, dan laporan kehadiran untuk unitnya dan unit di bawahnya.',
     approver: 'Approver tingkat unit. Memproses antrean sesuai tahap dan unitnya: setujui, minta revisi, atau tolak.',
     pelapor: 'Membuat laporan realisasi untuk unitnya, menanggapi revisi, dan mengonfirmasi keterlibatan sebagai unit pendukung.',
+    teknis: 'Mencatat alumni yang masuk ke area acara lewat QR, kode, atau manual, untuk acara unitnya dan unit di bawahnya.',
+    alumni: 'Menerima undangan acara, menjawab Bersedia / Tidak Bersedia, dan membawa QR ke acara.',
     publik: 'Hanya melihat kegiatan yang sudah dipublikasikan.',
   };
-  const USER_ROLES = ['Super Admin', 'Approver Pusat', 'Admin Publikasi', 'Approver Unit', 'Pelapor Unit', 'Admin Teknis'];
+  const USER_ROLES = ['Super Admin', 'Admin Publikasi', 'Approver Unit', 'Pelapor Unit', 'Admin Teknis'];
+  const ROLE_HOME = { publik: 'publik', teknis: 'scan', alumni: 'undangan' };
+  const UNIT_ROLE = { publikasi: 'Admin Publikasi', teknis: 'Admin Teknis' };
+  const homeOf = role => ROLE_HOME[role] || 'dashboard';
   const APPROVED = ['disetujui', 'siap', 'publik', 'arsip'];
 
   const U = id => S.units.find(u => u.id === id) || { id, name: '?', level: '?', prov: '', city: '' };
@@ -66,18 +72,33 @@
   const unitLabel = id => (id === 'P' ? 'Pusat (Ketua Umum / Pejabat Ditunjuk)' : U(id).name);
 
   /* ================= konteks peran ================= */
-  const centralActive = p => !!p && !p.deletedAt && p.status === 'Aktif' && (!p.end || p.end >= today());
+  // Status masa berlaku dihitung dari tanggal; tanggal berakhir inklusif (masih berlaku sampai akhir hari itu).
+  const period = (start, end) => (start && start > today() ? 'Terjadwal' : end && end < today() ? 'Berakhir' : 'Aktif');
+  const PERIODS = ['Aktif', 'Terjadwal', 'Berakhir'].map(x => [x, x]);
+  const periodTag = (start, end) => { const p = period(start, end); return '<span class="tag' + ({ Aktif: ' ok', Terjadwal: ' wait', Berakhir: '' })[p] + '">' + (p === 'Terjadwal' ? '◷ ' : '') + p + '</span>' + (p === 'Aktif' && end === today() ? '<br><small class="muted">sampai akhir hari ini</small>' : ''); };
+  const centralActive = p => !!p && !p.deletedAt && period(p.start, p.end) === 'Aktif';
+  const centralWhy = p => (period(p.start, p.end) === 'Terjadwal' ? 'baru berlaku mulai ' + fd(p.start) : 'sudah berakhir ' + fd(p.end));
+  // Penugasan role yang berlaku hari ini di sebuah unit. Satu unit boleh punya beberapa.
+  const holders = (unit, role) => S.users.filter(x => x.unit === unit && x.role === role && !x.deletedAt && period(x.from, x.until) === 'Aktif');
+  const holderNames = (unit, role) => holders(unit, role).map(x => x.name);
+  // Peran yang dipakai lewat akun: role di sebuah unit berlaku untuk unit itu dan semua unit di bawahnya.
+  const roleUsers = role => S.users.filter(x => x.role === UNIT_ROLE[role] && !x.deletedAt && period(x.from, x.until) === 'Aktif');
+  const roleUser = () => (UNIT_ROLE[S.ctx.role] ? roleUsers(S.ctx.role).find(x => x.id === S.ctx[S.ctx.role]) : null);
+  const inScope = unit => { const x = roleUser(); return S.ctx.role === 'admin' || (!!x && chainOf(unit).includes(x.unit)); };
+  const noApprover = '<span class="tag wait">⚠ Belum ada approver</span>';
+  const offTag = u => (u.status === 'Aktif' ? '' : ' <span class="tag wait">Nonaktif</span>');
   const person = () => S.central.find(x => x.id === S.ctx.person) || S.central[0];
   function me() {
     const c = S.ctx;
-    if (c.role === 'pelapor') { const u = U(c.unit); return { name: u.pelapor, title: 'Pelapor · ' + u.name }; }
-    if (c.role === 'approver') { const u = U(c.unit); return { name: u.approver, title: (S.settings.approverTitles[u.level] || 'Approver') + ' ' + u.name.replace(u.level + ' ', '') }; }
-    if (c.role === 'pusat') { const p = person(); return { name: p.name, title: p.type + (centralActive(p) ? '' : ' (nonaktif)') }; }
+    if (c.role === 'pelapor') { const u = U(c.unit); return { name: holderNames(u.id, 'Pelapor Unit')[0] || 'Belum ada pelapor', title: 'Pelapor · ' + u.name }; }
+    if (c.role === 'approver') { const u = U(c.unit); return { name: holderNames(u.id, 'Approver Unit')[0] || 'Belum ada approver', title: (S.settings.approverTitles[u.level] || 'Approver') + ' ' + u.name.replace(u.level + ' ', '') }; }
+    if (c.role === 'pusat') { const p = person(); return { name: p.name, title: p.type + (centralActive(p) ? '' : ' (' + period(p.start, p.end).toLowerCase() + ')') }; }
     if (c.role === 'admin') return { name: 'Rina Marlina', title: 'Super Admin · Admin Pusat' };
-    if (c.role === 'publikasi') return { name: 'Fajar Shodiq', title: 'Admin Publikasi' };
+    if (UNIT_ROLE[c.role]) { const x = roleUser(); return { name: x ? x.name : 'Belum ada akun', title: UNIT_ROLE[c.role] + (x ? ' · ' + U(x.unit).name : '') }; }
+    if (c.role === 'alumni') { const a = AL(c.alumni); return { name: a.name, title: 'Alumni · Angkatan ' + a.year }; }
     return { name: 'Pengunjung', title: 'Publik' };
   }
-  const myTarget = () => (S.ctx.role === 'pelapor' ? 'pelapor:' + S.ctx.unit : S.ctx.role === 'approver' ? 'approver:' + S.ctx.unit : S.ctx.role);
+  const myTarget = () => (S.ctx.role === 'pelapor' ? 'pelapor:' + S.ctx.unit : S.ctx.role === 'approver' ? 'approver:' + S.ctx.unit : S.ctx.role === 'alumni' ? 'alumni:' + S.ctx.alumni : S.ctx.role);
   const myApproverUnit = () => (S.ctx.role === 'pusat' ? 'P' : S.ctx.role === 'approver' ? S.ctx.unit : null);
   const touch = o => { o.updatedBy = me().name; o.updatedAt = now(); return o; };
   const stamp = o => Object.assign(o, { createdBy: me().name, createdAt: now(), updatedBy: me().name, updatedAt: now(), deletedBy: null, deletedAt: null });
@@ -89,7 +110,7 @@
   function actState(r) {
     if (r.status !== 'menunggu' || r.deletedAt) return null;
     const c = S.ctx, cu = curUnit(r);
-    if (c.role === 'approver' && cu === c.unit && cu !== 'P') { /* ok */ }
+    if (c.role === 'approver' && cu === c.unit && cu !== 'P') { if (!holders(cu, 'Approver Unit').length) return null; }
     else if (c.role === 'pusat' && cu === 'P') { if (!centralActive(person())) return 'inactive'; }
     else return null;
     if (S.settings.antiConflict && r.reporter === me().name) return 'conflict';
@@ -350,9 +371,9 @@
   }
 
   /* ---------- soft delete ---------- */
-  const COLL = { reports: () => S.reports, units: () => S.units, categories: () => S.categories, partCats: () => S.partCats, central: () => S.central, users: () => S.users, notifs: () => S.notifs };
-  const ENT_LABEL = { reports: 'laporan', units: 'unit organisasi', categories: 'kategori kegiatan', partCats: 'kategori peserta', central: 'penunjukan pejabat', users: 'akun', notifs: 'notifikasi' };
-  const labelOf = x => x.title || x.name || x.text || x.id;
+  const COLL = { reports: () => S.reports, units: () => S.units, categories: () => S.categories, partCats: () => S.partCats, central: () => S.central, users: () => S.users, notifs: () => S.notifs, events: () => S.events, invites: () => S.invites };
+  const ENT_LABEL = { reports: 'laporan', units: 'unit organisasi', categories: 'kategori kegiatan', partCats: 'kategori peserta', central: 'penunjukan pejabat', users: 'akun', notifs: 'notifikasi', events: 'acara', invites: 'undangan' };
+  const labelOf = x => x.title || x.name || x.text || (x.al && AL(x.al).name) || x.id;
   function delGuard(ent, x) {
     if (ent === 'reports') {
       if (S.ctx.role === 'pelapor' && x.status !== 'draft') return 'Pelapor hanya dapat menghapus laporan berstatus Draft. Laporan yang sudah dikirim tetap tersimpan sebagai riwayat.';
@@ -364,8 +385,11 @@
       if (kids) return 'Unit ini masih memiliki ' + kids + ' sub-unit aktif. Hapus atau pindahkan sub-unit terlebih dahulu.';
       const proc = REP().filter(r => (r.orgUnit === x.id || (r.chain && r.chain.includes(x.id))) && ['menunggu', 'konfirmasi', 'revisi'].includes(r.status)).length;
       if (proc) return 'Masih ada ' + proc + ' laporan dalam proses yang melibatkan unit ini.';
+      if (S.events.some(e => e.orgUnit === x.id && evLive(e))) return 'Masih ada acara Draft atau Dibuka yang diselenggarakan unit ini.';
     }
-    if (ent === 'categories') { const n = REP().filter(r => r.cat === x.id).length; if (n) return 'Kategori ini dipakai ' + n + ' laporan. Nonaktifkan saja agar laporan lama dan statistik tetap utuh.'; }
+    if (ent === 'categories') { const n = REP().filter(r => r.cat === x.id).length; if (n) return 'Kategori ini dipakai ' + n + ' laporan. Nonaktifkan saja agar laporan lama dan statistik tetap utuh.'; if (S.events.some(e => e.cat === x.id && !e.deletedAt)) return 'Kategori ini dipakai acara. Nonaktifkan saja.'; }
+    if (ent === 'events' && x.status !== 'draft') return 'Acara yang sudah dibuka tidak bisa dihapus. Batalkan acaranya agar alumni mendapat pemberitahuan.';
+    if (ent === 'invites' && x.inAt) return 'Alumni ini sudah tercatat masuk.';
     if (ent === 'partCats') { const n = REP().filter(r => r.pc && r.pc[x.name]).length; if (n) return 'Kategori peserta ini dipakai ' + n + ' laporan. Nonaktifkan saja agar data lama tetap utuh.'; }
     if (ent === 'central' && x.type === 'Ketua Umum') return 'Ketua Umum tidak dapat dihapus. Ganti melalui penunjukan baru bila ada pergantian.';
     if (ent === 'users' && x.name === me().name) return 'Tidak dapat menghapus akun yang sedang Anda gunakan.';
@@ -387,11 +411,14 @@
     admin: [['h', 'Panduan'], ['peta', 'Peta Konfigurasi'],
       ['h', 'Konfigurasi awal — urut'], ['organisasi', 'Struktur Organisasi', 1], ['kategori', 'Kategori', 2], ['akun', 'Akun & Role', 3], ['penunjukan', 'Approver & Penunjukan', 4], ['pengaturan', 'Pengaturan', 5],
       ['h', 'Operasional'], ['dashboard', 'Dashboard & Statistik', 6], ['laporan', 'Semua Laporan', 7], ['audit', 'Audit Trail', 8], ['notifikasi', 'Notifikasi', 9],
+      ['h', 'Acara'], ['acara', 'Acara & Undangan', 10], ['scan', 'Scan Kehadiran', 11],
       ['h', 'Lainnya'], ['publik', 'Halaman Publik']],
     pusat: NAV_APPROVER,
-    publikasi: [['h', 'Alur kerja — urut'], ['dashboard', 'Antrean Publikasi', 1], ['terbit', 'Terbit & Arsip', 2], ['notifikasi', 'Notifikasi', 3], ['h', 'Lainnya'], ['peta', 'Peta Konfigurasi'], ['publik', 'Halaman Publik']],
+    publikasi: [['h', 'Alur kerja — urut'], ['dashboard', 'Antrean Publikasi', 1], ['terbit', 'Terbit & Arsip', 2], ['notifikasi', 'Notifikasi', 3], ['h', 'Acara'], ['acara', 'Acara & Undangan', 4], ['h', 'Lainnya'], ['peta', 'Peta Konfigurasi'], ['publik', 'Halaman Publik']],
     approver: NAV_APPROVER,
     pelapor: [['h', 'Alur kerja — urut'], ['dashboard', 'Dashboard', 1], ['laporan/baru', 'Buat Laporan', 2], ['laporan', 'Laporan Unit', 3], ['konfirmasi', 'Konfirmasi Keterlibatan', 4], ['notifikasi', 'Notifikasi', 5], ['h', 'Lainnya'], ['peta', 'Peta Konfigurasi'], ['publik', 'Halaman Publik']],
+    teknis: [['h', 'Alur kerja'], ['scan', 'Scan Kehadiran', 1], ['notifikasi', 'Notifikasi', 2], ['h', 'Lainnya'], ['publik', 'Halaman Publik']],
+    alumni: [['h', 'Menu alumni'], ['undangan', 'Undangan Saya', 1], ['notifikasi', 'Notifikasi', 2], ['h', 'Lainnya'], ['publik', 'Halaman Publik']],
     publik: [['publik', 'Kegiatan Alumni']],
   };
   function navCount(key) {
@@ -399,6 +426,7 @@
     if (key === 'konfirmasi') return pendingConfirm(c.unit).length;
     if (key === 'dashboard' && (c.role === 'approver' || c.role === 'pusat')) return queueFor().length;
     if (key === 'dashboard' && c.role === 'publikasi') return REP().filter(r => r.status === 'siap').length;
+    if (key === 'undangan') return myInvites().filter(i => !i.ans && canAnswer(i)).length;
     if (key === 'notifikasi') return myNotifs().filter(n => !n.read).length;
     return 0;
   }
@@ -409,10 +437,12 @@
     const c = S.ctx;
     let extra = '';
     if (c.role === 'pelapor' || c.role === 'approver') {
-      const list = UNITS().filter(u => c.role === 'pelapor' || u.id !== 'P');
+      const list = UNITS().filter(u => (c.role === 'pelapor' || u.id !== 'P') && (u.status === 'Aktif' || u.id === c.unit));
       extra = '<label>Unit <select data-ctx="unit">' + opt(list.map(u => [u.id, u.level + ' · ' + u.name]), c.unit) + '</select></label>';
     }
-    if (c.role === 'pusat') extra = '<label>Sebagai <select data-ctx="person">' + opt(S.central.filter(p => !p.deletedAt).map(p => [p.id, p.name + ' — ' + p.type + (centralActive(p) ? '' : ' (berakhir)')]), c.person) + '</select></label>';
+    if (c.role === 'pusat') extra = '<label>Sebagai <select data-ctx="person">' + opt(S.central.filter(p => !p.deletedAt).map(p => [p.id, p.name + ' — ' + p.type + (centralActive(p) ? '' : ' (' + period(p.start, p.end).toLowerCase() + ')')]), c.person) + '</select></label>';
+    if (UNIT_ROLE[c.role]) extra = '<label>Sebagai <select data-ctx="' + c.role + '">' + opt(roleUsers(c.role).map(x => [x.id, x.name + ' — ' + U(x.unit).name]), c[c.role]) + '</select></label>';
+    if (c.role === 'alumni') extra = '<label>Sebagai <select data-ctx="alumni">' + opt(S.alumni.map(a => [a.id, a.name + ' — ' + a.year]), c.alumni) + '</select></label>';
     return '<div class="wfbar"><span class="wf-tag">WIREFRAME</span>' +
       '<label>Lihat sebagai <select data-ctx="role">' + opt(Object.entries(ROLES).map(([k, l], i) => [k, (i + 1) + '. ' + l]), c.role) + '</select></label>' + extra +
       '<span class="wf-sp"></span>' +
@@ -431,7 +461,7 @@
   }
 
   function sidebar(route) {
-    const cur = route.join('/') || (S.ctx.role === 'publik' ? 'publik' : 'dashboard');
+    const cur = route.join('/') || homeOf(S.ctx.role);
     const ri = Object.keys(ROLES).indexOf(S.ctx.role) + 1;
     return '<aside class="side"><div class="side-role">' + ri + '. ' + ROLES[S.ctx.role] + '</div><nav>' + NAV[S.ctx.role].map(([k, l, num]) => {
       if (k === 'h') return '<div class="nav-h">' + l + '</div>';
@@ -443,17 +473,17 @@
 
   /* ================= router ================= */
   const parse = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-  const HOME = { pelapor: () => pgPelaporDash(), approver: () => pgQueue(), pusat: () => pgQueue(), admin: () => pgAdminDash(), publikasi: () => pgPubQueue() };
+  const HOME = { pelapor: () => pgPelaporDash(), approver: () => pgQueue(), pusat: () => pgQueue(), admin: () => pgAdminDash(), publikasi: () => pgPubQueue(), teknis: () => pgScan(), alumni: () => pgUndanganSaya() };
   function resolve(p) {
     const role = S.ctx.role;
-    const a = p[0] || (role === 'publik' ? 'publik' : 'dashboard');
+    const a = p[0] || homeOf(role);
     const only = (roles, fn) => (roles.includes(role) ? fn() : denied());
     switch (a) {
       case 'dashboard': return HOME[role] ? HOME[role]() : pgPublicList();
       case 'laporan':
         if (p[1] === 'baru') return only(['pelapor'], () => pgForm(null));
         if (p[1] && p[2] === 'edit') return only(['pelapor'], () => pgForm(p[1]));
-        if (p[1]) return role === 'publik' ? denied() : pgDetail(p[1]);
+        if (p[1]) return ['publik', 'alumni', 'teknis'].includes(role) ? denied() : pgDetail(p[1]);
         return role === 'pelapor' ? pgPelaporList() : role === 'admin' ? pgAdminList() : denied();
       case 'konfirmasi': return only(['pelapor'], pgKonfirmasi);
       case 'riwayat': return only(['approver', 'pusat'], pgRiwayat);
@@ -464,6 +494,9 @@
       case 'penunjukan': return only(['admin'], pgPenunjukan);
       case 'pengaturan': return only(['admin'], pgPengaturan);
       case 'audit': return only(['admin'], pgAudit);
+      case 'acara': return only(['admin', 'publikasi'], () => (p[1] === 'baru' ? pgAcaraForm(null) : p[2] === 'edit' ? pgAcaraForm(p[1]) : p[2] === 'undang' ? pgUndang(p[1]) : p[1] ? pgAcara(p[1], p[2]) : pgAcaraList()));
+      case 'scan': return only(['teknis', 'admin'], () => pgScan(p[1]));
+      case 'undangan': return only(['alumni'], () => (p[1] ? pgUndangan(p[1]) : pgUndanganSaya()));
       case 'terbit': return only(['publikasi'], pgTerbit);
       case 'publik': return p[1] ? pgPublicDetail(p[1]) : pgPublicList();
       case 'peta': return pgPeta();
@@ -537,7 +570,7 @@
         search: r => r.title + ' ' + U(r.orgUnit).name,
         filters: [{ k: 'ans', l: 'Jawaban', opts: [['1', 'Dikonfirmasi'], ['0', 'Ditolak']], fn: (r, v) => String(inv(r).confirmed ? 1 : 0) === v }],
         cols: [['Laporan', r => '<a href="#/laporan/' + r.id + '">' + esc(r.title) + '</a>'], ['Penyelenggara utama', r => esc(U(r.orgUnit).name)], ['Peran unit', r => INV[inv(r).type]], ['Jawaban', r => confirmTag(inv(r))]],
-        metaOf: r => ({ createdBy: r.createdBy, createdAt: r.createdAt, updatedBy: inv(r).confirmedBy || U(u).pelapor, updatedAt: inv(r).confirmedAt || r.updatedAt }),
+        metaOf: r => ({ createdBy: r.createdBy, createdAt: r.createdAt, updatedBy: inv(r).confirmedBy || inv(r).pic, updatedAt: inv(r).confirmedAt || r.updatedAt }),
       }) + note('Riwayat konfirmasi tidak bisa dihapus karena menjadi dasar alur persetujuan.') + '</section>';
   }
 
@@ -621,7 +654,7 @@
         fld('Nama pelapor', '<input value="' + esc(me().name) + '" disabled>') + '</div>' +
         '<div class="sub-h"><h4>Penyelenggara bersama / pendukung</h4><button class="btn sm" data-act="inv-add">+ Tambah unit</button></div>' +
         (d.involved.length ? d.involved.map((i, ix) => '<div class="rowcard"><div class="fgrid">' +
-          fld('Unit / daerah', sel('involved.' + ix + '.unit', i.unit, [['', '— Pilih unit —'], ...UNITS().filter(x => x.id !== S.ctx.unit).map(x => [x.id, x.level + ' · ' + x.name])], true), { req: 1 }) +
+          fld('Unit / daerah', sel('involved.' + ix + '.unit', i.unit, [['', '— Pilih unit —'], ...UNITS().filter(x => x.id !== S.ctx.unit && (x.status === 'Aktif' || x.id === i.unit)).map(x => [x.id, x.level + ' · ' + x.name])], true), { req: 1 }) +
           fld('Jenis keterlibatan', sel('involved.' + ix + '.type', i.type, Object.entries(INV))) +
           fld('Deskripsi kontribusi', inp('involved.' + ix + '.contrib', i.contrib, 'text', 'placeholder="tempat, peserta, konsumsi, dana, perlengkapan, tenaga…"'), { cls: 'span2' }) +
           fld('PIC unit (opsional)', inp('involved.' + ix + '.pic', i.pic)) +
@@ -758,7 +791,7 @@
     const ban = [];
     if (r.deletedAt) ban.push(alertBox('<b>🗑 Laporan ini sudah dihapus (soft delete)</b> oleh ' + esc(r.deletedBy) + ' pada ' + fdt(r.deletedAt) + (r.deleteNote ? '. Alasan: ' + esc(r.deleteNote) : '') + '. Laporan tidak ikut proses apa pun sampai dipulihkan.', 'dark'));
     if (a === 'conflict') ban.push(alertBox('<b>Anda adalah pelapor laporan ini.</b> Kebijakan anti-konflik kepentingan aktif, jadi keputusan harus diambil approver lain pada tingkat yang sama.', 'warn'));
-    if (a === 'inactive') ban.push(alertBox('<b>Penugasan Anda sebagai pejabat Pusat sudah berakhir</b> (' + fd(person().end) + '). Tugas persetujuan dialihkan ke pejabat yang masih aktif.', 'warn'));
+    if (a === 'inactive') ban.push(alertBox('<b>Penugasan Anda sebagai pejabat Pusat ' + centralWhy(person()) + '</b>. Tugas persetujuan dialihkan ke pejabat yang masih aktif.', 'warn'));
     const myU = myApproverUnit();
     if (myU && r.status === 'menunggu' && !a && r.chain.includes(myU)) {
       const idx = r.chain.indexOf(myU);
@@ -825,6 +858,7 @@
     const u = myApproverUnit();
     if (!u) return [];
     if (S.ctx.role === 'pusat' && !centralActive(person())) return [];
+    if (S.ctx.role === 'approver' && !holders(u, 'Approver Unit').length) return [];
     return REP().filter(r => r.status === 'menunggu' && curUnit(r) === u);
   }
 
@@ -839,7 +873,7 @@
     const coming = REP().filter(r => r.status === 'menunggu' && r.chain.indexOf(u) > r.step);
     const decided = REP().reduce((n, r) => n + r.approvals.filter(a => a.unit === u).length, 0);
     return pageHead('Antrean Persetujuan', isP ? 'Pusat · ' + esc(p.name) + ' (' + p.type + ')' : esc(me().title)) +
-      (isP && !centralActive(p) ? alertBox('<b>Penugasan Anda tidak aktif</b> (' + esc(p.basis) + ', berakhir ' + fd(p.end) + '). Sistem tidak mengirim tugas persetujuan kepada Anda. Laporan Pusat diarahkan ke pejabat yang masih aktif.', 'warn') : '') +
+      (isP && !centralActive(p) ? alertBox('<b>Penugasan Anda tidak aktif</b> (' + esc(p.basis) + ', ' + centralWhy(p) + '). Sistem tidak mengirim tugas persetujuan kepada Anda. Laporan Pusat diarahkan ke pejabat yang masih aktif.', 'warn') : '') +
       '<div class="stats">' + stat('Perlu tindakan', all.length, all.length ? 'hl' : '') + stat('Lewat ' + S.settings.reminderHours + ' jam', over.length, over.length ? 'hl' : '') + stat('Sedang menuju unit Anda', coming.length) + stat('Sudah diputuskan', decided) + '</div>' +
       (over.length ? alertBox('⚠ <b>' + over.length + ' laporan</b> menunggu lebih dari ' + S.settings.reminderHours + ' jam. Pengingat sudah dikirim; laporan <b>tidak</b> disetujui otomatis.', 'warn') : '') +
       '<section class="card">' + dataTable({
@@ -903,7 +937,7 @@
   }
 
   function orgTree(parent, depth) {
-    return UNITS().filter(u => u.parent === parent).map(u => '<div class="org-row" style="--d:' + depth + '"><span class="org-name"><span class="lvl">' + u.level + '</span>' + esc(u.name) + '</span><span class="muted org-loc">' + esc(u.city !== '—' ? u.city : u.prov) + '</span><span class="org-act">' +
+    return UNITS().filter(u => u.parent === parent).map(u => '<div class="org-row" style="--d:' + depth + '"><span class="org-name"><span class="lvl">' + u.level + '</span>' + esc(u.name) + offTag(u) + '</span><span class="muted org-loc">' + esc(u.city !== '—' ? u.city : u.prov) + '</span><span class="org-act">' +
       (u.level !== 'Rayon' ? '<button class="btn sm" data-act="org-add" data-id="' + u.id + '">+ Sub-unit</button>' : '') + '<button class="btn sm ghost" data-act="org-edit" data-id="' + u.id + '">Edit</button></span></div>' + orgTree(u.id, depth + 1)).join('');
   }
   function pgOrg() {
@@ -914,13 +948,13 @@
       (view === 'pohon' ? '<section class="card org">' + orgTree(null, 0) + '</section>'
         : '<section class="card">' + dataTable({
           key: 'org', ent: 'units', softDelete: true, rows: S.units, ph: 'Nama unit / pelapor / approver',
-          search: u => u.name + ' ' + (u.pelapor || '') + ' ' + (u.approver || ''),
-          filters: [{ k: 'level', l: 'Tingkat', opts: LEVELS.map(l => [l, l]), fn: (u, v) => u.level === v }, { k: 'prov', l: 'Provinsi', opts: provs, fn: (u, v) => u.prov === v }],
-          cols: [['Unit', u => '<b>' + esc(u.name) + '</b>'], ['Tingkat', u => '<span class="lvl-t">' + u.level + '</span>'], ['Induk', u => (u.parent ? esc(U(u.parent).name) : '–')], ['Lokasi', u => esc(u.city !== '—' ? u.city : u.prov)], ['Pelapor', u => esc(u.pelapor || '–')], ['Approver', u => esc(u.approver || (u.level === 'Pusat' ? 'Ketua Umum / Pejabat' : '–'))]],
+          search: u => [u.name, ...holderNames(u.id, 'Pelapor Unit'), ...holderNames(u.id, 'Approver Unit')].join(' '),
+          filters: [{ k: 'level', l: 'Tingkat', opts: LEVELS.map(l => [l, l]), fn: (u, v) => u.level === v }, { k: 'prov', l: 'Provinsi', opts: provs, fn: (u, v) => u.prov === v }, { k: 'st', l: 'Status', opts: [['Aktif', 'Aktif'], ['Nonaktif', 'Nonaktif']], fn: (u, v) => u.status === v }],
+          cols: [['Unit', u => '<b>' + esc(u.name) + '</b>'], ['Tingkat', u => '<span class="lvl-t">' + u.level + '</span>'], ['Induk', u => (u.parent ? esc(U(u.parent).name) : '–')], ['Lokasi', u => esc(u.city !== '—' ? u.city : u.prov)], ['Pelapor', u => holderNames(u.id, 'Pelapor Unit').map(esc).join('<br>') || '–'], ['Approver', u => (u.level === 'Pusat' ? 'Ketua Umum / Pejabat' : holderNames(u.id, 'Approver Unit').map(esc).join('<br>') || noApprover)], ['Status', u => statusTag(u.status === 'Aktif')]],
           canDelete: u => !!u.parent,
           actions: u => (u.level !== 'Rayon' ? '<button class="btn sm" data-act="org-add" data-id="' + u.id + '">+ Sub-unit</button>' : '') + '<button class="btn sm ghost" data-act="org-edit" data-id="' + u.id + '">Edit</button>',
         }) + '</section>') +
-      note('Relasi induk menentukan jalur persetujuan berjenjang. Unit hanya bisa dihapus jika tidak punya sub-unit aktif dan tidak ada laporan yang sedang diproses.');
+      note('Relasi induk menentukan jalur persetujuan berjenjang. Unit hanya bisa dihapus jika tidak punya sub-unit aktif dan tidak ada laporan yang sedang diproses. Unit <b>Nonaktif</b> tetap tersimpan beserta riwayatnya, tetapi tidak bisa dipilih untuk laporan, unit pendukung, atau acara baru. Pelapor & approver diambil dari penugasan di menu 3 dan 4.');
   }
 
   function pgKategori() {
@@ -944,14 +978,14 @@
   }
 
   function pgAkun() {
-    const perms = ['Buat/edit draft', 'Kirim laporan', 'Konfirmasi keterlibatan', 'Setujui / revisi / tolak', 'Kelola master & role', 'Penunjukan approver Pusat', 'Publikasi & moderasi', 'Ekspor & statistik', 'Lihat audit trail'];
-    const roles = ['Super Admin', 'Ketum/Pejabat', 'Admin Publikasi', 'Approver unit', 'Pelapor', 'Admin Teknis', 'Publik'];
+    const perms = ['Buat/edit draft', 'Kirim laporan', 'Konfirmasi keterlibatan', 'Setujui / revisi / tolak', 'Kelola master & role', 'Penunjukan approver Pusat', 'Publikasi & moderasi', 'Ekspor & statistik', 'Lihat audit trail', 'Kelola acara & undangan', 'Scan kehadiran', 'Batalkan kehadiran', 'Jawab undangan acara'];
+    const roles = ['Super Admin', 'Ketum/Pejabat', 'Admin Publikasi', 'Approver unit', 'Pelapor', 'Admin Teknis', 'Alumni', 'Publik'];
     const M = [
-      ['', '', '', '', 'unit', '', ''], ['', '', '', '', 'unit', '', ''], ['', '', '', '', 'unit', '', ''],
-      ['', 'tahap Pusat', '', 'tahap unit', '', '', ''], ['✓', '', '', '', '', '', ''], ['✓', '', '', '', '', '', ''],
-      ['✓', '', '✓', '', '', '', ''], ['✓', 'semua', '', 'unit', '', '', ''], ['✓', 'semua', '', 'unit', '', '✓', ''],
+      ['', '', '', '', 'unit', '', '', ''], ['', '', '', '', 'unit', '', '', ''], ['', '', '', '', 'unit', '', '', ''],
+      ['', 'tahap Pusat', '', 'tahap unit', '', '', '', ''], ['✓', '', '', '', '', '', '', ''], ['✓', '', '', '', '', '', '', ''],
+      ['✓', '', '✓', '', '', '', '', ''], ['✓', 'semua', '', 'unit', '', '', '', ''], ['✓', 'semua', '', 'unit', '', '✓', '', ''],
+      ['✓', '', 'unit & bawahnya', '', '', '', '', ''], ['✓', '', '', '', '', 'unit & bawahnya', '', ''], ['✓', '', 'unit & bawahnya', '', '', '', '', ''], ['', '', '', '', '', '', 'miliknya', ''],
     ];
-    const active = x => x.status === 'Aktif' && (!x.until || x.until >= today());
     return pageHead('3. Akun & Role', 'RBAC + scope unit organisasi', '<button class="btn primary" data-act="user-open">+ Tambah akun</button>') +
       '<section class="card"><h3>Akun</h3>' + dataTable({
         key: 'akun', ent: 'users', softDelete: true, rows: S.users, ph: 'Nama / unit',
@@ -959,15 +993,19 @@
         filters: [
           { k: 'role', l: 'Role', opts: USER_ROLES.map(r => [r, r]), fn: (x, v) => x.role === v },
           { k: 'level', l: 'Tingkat unit', opts: LEVELS.map(l => [l, l]), fn: (x, v) => U(x.unit).level === v },
-          { k: 'st', l: 'Status', opts: [['1', 'Aktif'], ['0', 'Tidak aktif']], fn: (x, v) => String(active(x) ? 1 : 0) === v },
+          { k: 'st', l: 'Status', opts: PERIODS, fn: (x, v) => period(x.from, x.until) === v },
         ],
-        cols: [['Nama', x => '<b>' + esc(x.name) + '</b>'], ['Unit', x => esc(U(x.unit).name)], ['Role', x => esc(x.role)], ['Masa berlaku', x => fd(x.from) + ' – ' + (x.until ? fd(x.until) : '…')], ['Status', x => statusTag(active(x), 'Aktif', 'Tidak aktif')]],
-        actions: x => '<button class="btn sm" data-act="user-open" data-id="' + x.id + '">Edit</button>',
+        cols: [['Nama', x => '<b>' + esc(x.name) + '</b>'], ['Unit', x => esc(U(x.unit).name) + offTag(U(x.unit))], ['Role', x => esc(x.role)], ['Masa berlaku', x => fd(x.from) + ' – ' + (x.until ? fd(x.until) : '…')], ['Status', x => periodTag(x.from, x.until)]],
+        actions: x => '<button class="btn sm" data-act="user-open" data-id="' + x.id + '">Edit</button>' + endBtn('users', x),
       }) + '</section>' +
       '<section class="card"><h3>Matriks hak akses</h3><div class="tbl-wrap"><table class="tbl matrix"><thead><tr><th>Izin</th>' + roles.map(r => '<th>' + r + '</th>').join('') + '</tr></thead><tbody>' +
       perms.map((p, i) => '<tr><td>' + p + '</td>' + M[i].map((v, j) => '<td data-l="' + roles[j] + '">' + (v ? (v === '✓' ? '✓' : '✓ <small>' + v + '</small>') : '<span class="muted">–</span>') + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' +
-      note('Admin Teknis dan Admin Publikasi <b>tidak otomatis</b> menjadi approver kebijakan. Akun yang dihapus (soft delete) tidak bisa login, tetapi namanya tetap tercatat di riwayat laporan.') + '</section>';
+      note('Admin Teknis dan Admin Publikasi <b>tidak otomatis</b> menjadi approver kebijakan. Akun yang dihapus (soft delete) tidak bisa login, tetapi namanya tetap tercatat di riwayat laporan. Status masa berlaku: <b>Terjadwal</b> (belum mulai), <b>Aktif</b>, <b>Berakhir</b>. Tanggal berakhir ikut dihitung, jadi <b>Akhiri</b> membuat role masih berlaku sampai akhir hari ini. Approver Pusat tidak diatur di sini, melainkan di menu 4.') +
+      tanya('role di sebuah unit berlaku untuk unit itu dan semua unit di bawahnya; Super Admin tetap bisa mengelola acara dan scan.') + '</section>';
   }
+
+  const canEnd = (start, end) => period(start, end) === 'Aktif' && end !== today();
+  const endBtn = (ent, x) => (canEnd(x.from || x.start, x.from ? x.until : x.end) ? '<button class="btn sm ghost" data-act="end-open" data-ent="' + ent + '" data-id="' + x.id + '">Akhiri</button>' : '');
 
   function pgPenunjukan() {
     const T = S.settings.approverTitles;
@@ -976,18 +1014,18 @@
       '<section class="card"><div class="sub-h"><h3>Otoritas persetujuan Pusat</h3><button class="btn sm primary" data-act="central-open">+ Tunjuk pejabat</button></div>' + dataTable({
         key: 'central', ent: 'central', softDelete: true, rows: S.central, ph: 'Nama / dasar penunjukan',
         search: c => c.name + ' ' + c.basis,
-        filters: [{ k: 'type', l: 'Jenis', opts: [['Ketua Umum', 'Ketua Umum'], ['Pejabat Ditunjuk', 'Pejabat Ditunjuk']], fn: (c, v) => c.type === v }, { k: 'st', l: 'Status', opts: [['1', 'Aktif'], ['0', 'Tidak aktif']], fn: (c, v) => String(centralActive(c) ? 1 : 0) === v }],
-        cols: [['Nama', c => '<b>' + esc(c.name) + '</b>'], ['Jenis', c => c.type], ['Dasar penunjukan', c => esc(c.basis)], ['Mulai', c => fd(c.start)], ['Berakhir', c => (c.end ? fd(c.end) : '–')], ['Status', c => statusTag(centralActive(c), 'Aktif', 'Tidak aktif')]],
+        filters: [{ k: 'type', l: 'Jenis', opts: [['Ketua Umum', 'Ketua Umum'], ['Pejabat Ditunjuk', 'Pejabat Ditunjuk']], fn: (c, v) => c.type === v }, { k: 'st', l: 'Status', opts: PERIODS, fn: (c, v) => period(c.start, c.end) === v }],
+        cols: [['Nama', c => '<b>' + esc(c.name) + '</b>'], ['Jenis', c => c.type], ['Dasar penunjukan', c => esc(c.basis)], ['Mulai', c => fd(c.start)], ['Berakhir', c => (c.end ? fd(c.end) : '–')], ['Status', c => periodTag(c.start, c.end)]],
         canDelete: c => c.type !== 'Ketua Umum',
-        actions: c => '<button class="btn sm" data-act="central-open" data-id="' + c.id + '">Edit</button>' + (c.type !== 'Ketua Umum' && centralActive(c) ? '<button class="btn sm ghost" data-act="central-end" data-id="' + c.id + '">Akhiri</button>' : ''),
-      }) + note('Pejabat yang masa berlakunya lewat otomatis tidak menerima tugas persetujuan (UAT #12). Pembuat laporan dan admin teknis tidak otomatis menjadi approver.') + '</section>' +
+        actions: c => '<button class="btn sm" data-act="central-open" data-id="' + c.id + '">Edit</button>' + (c.type !== 'Ketua Umum' ? endBtn('central', c) : ''),
+      }) + note('Pejabat yang masa berlakunya lewat otomatis tidak menerima tugas persetujuan (UAT #12). Pembuat laporan dan admin teknis tidak otomatis menjadi approver. Approver Pusat <b>hanya</b> berasal dari daftar ini, bukan dari role Approver Unit. Tanggal berakhir ikut dihitung: <b>Akhiri</b> berarti masih berlaku sampai akhir hari ini.') + '</section>' +
       '<section class="card"><h3>Approver per unit</h3>' + dataTable({
-        key: 'apu', rows: UNITS().filter(u => u.approver), ph: 'Unit / pejabat',
-        search: u => u.name + ' ' + u.approver,
-        filters: [{ k: 'level', l: 'Tingkat', opts: LEVELS.slice(1).map(l => [l, l]), fn: (u, v) => u.level === v }],
-        cols: [['Unit', u => esc(u.name)], ['Tingkat', u => u.level], ['Jabatan', u => esc(T[u.level])], ['Pejabat', u => '<b>' + esc(u.approver) + '</b>']],
-        actions: u => '<button class="btn sm" data-act="org-edit" data-id="' + u.id + '">Ubah</button>',
-      }) + note('Daftar ini diambil dari data unit (menu 1), jadi tidak ada hapus di sini. Satu unit boleh punya lebih dari satu approver; keputusan pertama yang berlaku.') + '</section>';
+        key: 'apu', rows: UNITS().filter(u => u.level !== 'Pusat'), ph: 'Unit / approver',
+        search: u => u.name + ' ' + holderNames(u.id, 'Approver Unit').join(' '),
+        filters: [{ k: 'level', l: 'Tingkat', opts: LEVELS.slice(1).map(l => [l, l]), fn: (u, v) => u.level === v }, { k: 'none', l: 'Approver', opts: [['1', 'Belum ada approver']], fn: u => !holders(u.id, 'Approver Unit').length }],
+        cols: [['Unit', u => esc(u.name) + offTag(u)], ['Tingkat', u => u.level], ['Jabatan', u => esc(T[u.level])], ['Approver', u => holderNames(u.id, 'Approver Unit').map(n => '<b>' + esc(n) + '</b>').join('<br>') || noApprover]],
+        actions: u => '<button class="btn sm" data-act="user-open" data-unit="' + u.id + '">+ Tetapkan</button>' + holders(u.id, 'Approver Unit').map(x => '<button class="btn sm ghost" data-act="user-open" data-id="' + x.id + '">Ubah ' + esc(x.name) + '</button>').join(''),
+      }) + note('Daftar ini berisi approver yang berlaku hari ini, diambil dari role Approver Unit (menu 3), jadi tidak ada hapus di sini. Satu unit boleh punya lebih dari satu approver; keputusan pertama yang berlaku, dan setiap approver diubah lewat tombolnya sendiri. Laporan yang sampai ke unit tanpa approver akan tertahan.') + '</section>';
   }
 
   function pgPengaturan() {
@@ -1087,10 +1125,320 @@
       note('Tidak ditampilkan: catatan persetujuan, kontak PIC, daftar hadir, dokumen privat, dan foto yang disembunyikan moderator.');
   }
 
+  /* ================= ACARA, UNDANGAN & KEHADIRAN ================= */
+  const EV_STATUS = { draft: 'Draft', dibuka: 'Dibuka', selesai: 'Selesai', batal: 'Dibatalkan' };
+  const ANS = { ya: 'Bersedia', tidak: 'Tidak bersedia' };
+  const SEX = { L: 'Laki-laki', P: 'Perempuan' };
+  const EV = id => S.events.find(e => e.id === id);
+  const AL = id => S.alumni.find(a => a.id === id) || { id, name: '?', year: '', prov: '', city: '' };
+  const INVS = ev => S.invites.filter(i => i.ev === ev && !i.deletedAt);
+  const evLive = e => ['draft', 'dibuka'].includes(e.status) && !e.deletedAt;
+  const evBadge = s => '<span class="badge b-' + ({ draft: 'draft', dibuka: 'publik', selesai: 'disetujui', batal: 'ditolak' })[s] + '">' + EV_STATUS[s] + '</span>';
+  const ansTag = a => (a === 'ya' ? '<span class="tag ok">✓ Bersedia</span>' : a === 'tidak' ? '<span class="tag no">✕ Tidak bersedia</span>' : '<span class="tag wait">◷ Belum jawab</span>');
+  const jam = d => { const x = new Date(d); return pad(x.getHours()) + ':' + pad(x.getMinutes()); };
+  const evTime = e => (!e.start ? '–' : fdt(e.start) + (!e.end ? '' : e.end.slice(0, 10) === e.start.slice(0, 10) ? '–' + jam(e.end) : ' – ' + fdt(e.end)));
+  const rsvpOpen = e => e.status === 'dibuka' && new Date() <= new Date(e.rsvp);
+  const canAnswer = i => rsvpOpen(EV(i.ev)) && !i.inAt && !i.deletedAt;
+  const tanya = t => note('⚠ Belum dikonfirmasi user: ' + t);
+
+  /* ---------- logika ---------- */
+  const notifyInv = (i, text) => notify('alumni:' + i.al, text, '#/undangan/' + i.id);
+  const inviteText = e => 'Undangan acara: ' + e.title + '. Mohon jawab sebelum ' + fdt(e.rsvp) + '.';
+  const normCode = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  function newCode() {
+    const CH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+    let c;
+    do { c = 'SA-' + Array.from({ length: 6 }, () => CH[Math.floor(Math.random() * CH.length)]).join(''); } while (S.invites.some(i => i.code === c));
+    return c;
+  }
+  // Satu alumni satu undangan per acara: undangan yang pernah dihapus dipakai lagi dengan kode baru.
+  function invite(e, ids) {
+    let n = 0;
+    ids.forEach(al => {
+      let i = S.invites.find(x => x.ev === e.id && x.al === al);
+      if (i && !i.deletedAt) return;
+      if (!i) { i = { id: 'i' + uid(), ev: e.id, al }; S.invites.push(i); }
+      stamp(Object.assign(i, { code: newCode(), ans: null, ansAt: null, inAt: null, inBy: null, inVia: null, deleteNote: '' }));
+      if (e.status === 'dibuka') notifyInv(i, inviteText(e));
+      n++;
+    });
+    audit(null, 'Undang alumni', e.title + ' · ' + n + ' alumni');
+    return n;
+  }
+  function openEvent(e) {
+    e.status = 'dibuka'; touch(e);
+    INVS(e.id).forEach(i => notifyInv(i, inviteText(e)));
+    audit(null, 'Buka acara', e.title + ' · ' + INVS(e.id).length + ' undangan dikirim');
+  }
+  function answer(i, ans) {
+    if (!canAnswer(i)) return false;
+    i.ans = ans; i.ansAt = now(); touch(i);
+    audit(null, 'Jawab undangan', EV(i.ev).title + ' · ' + ANS[ans]);
+    return true;
+  }
+  const notStarted = e => (new Date() < new Date(e.start) ? 'Acara belum berlangsung. Mulai ' + fdt(e.start) + '.' : '');
+  function markIn(i, via) {
+    const e = EV(i.ev);
+    if (i.inAt || i.deletedAt || e.status !== 'dibuka' || notStarted(e)) return false;
+    i.inAt = now(); i.inBy = me().name; i.inVia = via; touch(i);
+    audit(null, 'Catat kehadiran', e.title + ' · ' + AL(i.al).name + ' · ' + via);
+    return true;
+  }
+  const canCancelIn = i => !!i.inAt && EV(i.ev).status === 'dibuka' && ['admin', 'publikasi'].includes(S.ctx.role) && inScope(EV(i.ev).orgUnit);
+  function cancelIn(i, why) {
+    if (!canCancelIn(i) || !why) return false;
+    audit(null, 'Batalkan kehadiran', EV(i.ev).title + ' · ' + AL(i.al).name + ' · semula masuk ' + fdt(i.inAt) + ' (' + i.inVia + ', ' + i.inBy + ') · ' + why);
+    Object.assign(i, { inAt: null, inBy: null, inVia: null }); touch(i);
+    if (S.ui.scan && S.ui.scan.inv === i.id) S.ui.scan = null;
+    return true;
+  }
+  const cancelBtn = i => (canCancelIn(i) ? '<button class="btn sm ghost" data-act="in-cancel" data-id="' + i.id + '">Batalkan kehadiran</button>' : '');
+  // kind: ok = masuk, dup = sudah pernah masuk, ask = belum bersedia (catat manual), no = ditolak
+  function checkIn(evId, raw, via) {
+    const e = EV(evId), code = normCode(raw), i = code && S.invites.find(x => normCode(x.code) === code);
+    if (!e || e.status !== 'dibuka') return { kind: 'no', msg: 'Acara tidak sedang dibuka.' };
+    if (notStarted(e)) return { kind: 'no', msg: notStarted(e) };
+    if (!i) return { kind: 'no', msg: 'Kode tidak dikenal.' };
+    if (i.ev !== evId) return { kind: 'no', msg: 'Kode ini untuk acara lain: ' + EV(i.ev).title + '.' };
+    if (i.deletedAt) return { kind: 'no', msg: 'Undangan ini sudah dihapus oleh admin.' };
+    if (i.inAt) return { kind: 'dup', inv: i.id };
+    if (i.ans !== 'ya') return { kind: 'ask', inv: i.id };
+    markIn(i, via);
+    return { kind: 'ok', inv: i.id };
+  }
+  const ATT = {
+    semua: ['Diundang', () => true], ya: ['Bersedia', i => i.ans === 'ya'], tidak: ['Tidak bersedia', i => i.ans === 'tidak'], belum: ['Belum jawab', i => !i.ans],
+    hadir: ['Hadir', i => !!i.inAt], absen: ['Bersedia, tidak datang', i => i.ans === 'ya' && !i.inAt], tanpa: ['Hadir tanpa konfirmasi', i => !!i.inAt && i.ans !== 'ya'],
+  };
+  const attStats = ev => { const L = INVS(ev), o = {}; Object.keys(ATT).forEach(k => { o[k] = L.filter(ATT[k][1]).length; }); return o; };
+  const attLabel = (k, e) => (k === 'absen' && e.status === 'dibuka' ? 'Bersedia, belum datang' : ATT[k][0]);
+
+  function validateEv(d, opening) {
+    const e = [], T = k => String(d[k] || '').trim();
+    [['orgUnit', 'Unit penyelenggara'], ['cat', 'Kategori kegiatan'], ['title', 'Judul'], ['start', 'Waktu mulai'], ['end', 'Waktu selesai'], ['loc', 'Lokasi'], ['rsvp', 'Batas konfirmasi']].forEach(([k, l]) => { if (!T(k)) e.push(l + ' wajib diisi.'); });
+    if (d.start && d.end && d.end <= d.start) e.push('Waktu selesai harus setelah waktu mulai.');
+    if (d.start && d.rsvp && d.rsvp > d.start) e.push('Batas konfirmasi tidak boleh setelah waktu mulai.');
+    if (opening && d.rsvp && new Date(d.rsvp) < new Date()) e.push('Batas konfirmasi sudah lewat. Ubah dulu sebelum acara dibuka.');
+    return e;
+  }
+
+  /* ---------- admin: daftar & form ---------- */
+  function pgAcaraList() {
+    return pageHead((S.ctx.role === 'admin' ? '10. ' : '') + 'Acara & Undangan', 'Kegiatan yang akan dilaksanakan, beserta undangan dan kehadiran alumni', '<a class="btn primary" href="#/acara/baru">+ Buat Acara</a>') +
+      '<section class="card">' + dataTable({
+        key: 'acara', ent: 'events', softDelete: true, rows: S.events.filter(e => inScope(e.orgUnit)), ph: 'Judul / lokasi / penyelenggara',
+        search: e => e.title + ' ' + e.loc + ' ' + U(e.orgUnit).name,
+        filters: [
+          { k: 'status', l: 'Status', opts: Object.entries(EV_STATUS), fn: (e, v) => e.status === v },
+          { k: 'level', l: 'Tingkat', opts: LEVELS.map(l => [l, l]), fn: (e, v) => U(e.orgUnit).level === v },
+          { k: 'cat', l: 'Kategori', opts: catOpts(), fn: (e, v) => e.cat === v },
+        ],
+        cols: [
+          ['Acara', e => '<a href="#/acara/' + e.id + '"><b>' + esc(e.title) + '</b></a><br><small class="muted">' + esc(CAT(e.cat)) + '</small>'],
+          ['Penyelenggara', e => (e.orgUnit ? esc(U(e.orgUnit).name) : '–')], ['Waktu', evTime], ['Batas konfirmasi', e => fdt(e.rsvp)],
+          ['Bersedia / diundang', e => { const s = attStats(e.id); return s.ya + ' / ' + s.semua; }], ['Status', e => evBadge(e.status)],
+        ],
+        canDelete: e => e.status === 'draft',
+        actions: e => (evLive(e) ? '<a class="btn sm" href="#/acara/' + e.id + '/edit">Edit</a>' : '') + '<a class="btn sm ghost" href="#/acara/' + e.id + '/peserta">Peserta</a>',
+      }) + '</section>' +
+      note('<b>Acara</b> dibuat sebelum kegiatan untuk mengundang alumni. <b>Laporan</b> dibuat sesudah kegiatan oleh pelapor unit dan melewati persetujuan. Keduanya data terpisah. Hanya acara Draft yang bisa dihapus; acara yang sudah dibuka hanya bisa dibatalkan.') +
+      note('Acara dibuat dan dikelola oleh role unit <b>Admin Publikasi</b>.') +
+      tanya('Super Admin juga bisa mengelola acara; Admin Publikasi sebuah unit mengelola acara unit itu dan semua unit di bawahnya; laporan belum terisi otomatis dari acara.');
+  }
+
+  const EV_KEYS = ['orgUnit', 'cat', 'title', 'desc', 'start', 'end', 'loc', 'rsvp'];
+  const outScope = () => denied('Acara ini di luar unit Anda.');
+  function pgAcaraForm(id) {
+    const e = id ? EV(id) : null;
+    if (id && (!e || e.deletedAt)) return notFound();
+    if (S.ctx.role !== 'admin' && !roleUser()) return denied('Akun ini tidak punya role Admin Publikasi yang berlaku.');
+    if (e && !inScope(e.orgUnit)) return outScope();
+    if (e && !evLive(e)) return denied('Acara berstatus <b>' + EV_STATUS[e.status] + '</b> tidak dapat diubah.');
+    const key = 'ev:' + (id || 'baru');
+    if (!S.ui.form || S.ui.form.key !== key) { const data = {}; EV_KEYS.forEach(k => { data[k] = e ? e[k] || '' : ''; }); if (!e && roleUser()) data.orgUnit = roleUser().unit; S.ui.form = { key, id: id || null, data, errs: [] }; }
+    const f = S.ui.form, d = f.data, live = e && e.status === 'dibuka';
+    return '<a class="back" href="#/acara' + (id ? '/' + id : '') + '">← Kembali</a>' + pageHead(id ? 'Edit Acara' : 'Buat Acara', 'Untuk kegiatan yang <b>belum</b> dilaksanakan') +
+      (f.errs.length ? alertBox('<b>Belum bisa disimpan:</b><ul>' + f.errs.map(x => '<li>' + x + '</li>').join('') + '</ul>', 'warn') : '') +
+      '<section class="card form"><div class="fgrid">' +
+      fld('Unit penyelenggara', sel('orgUnit', d.orgUnit, [['', '— Pilih unit —'], ...UNITS().filter(u => (u.status === 'Aktif' || u.id === d.orgUnit) && inScope(u.id)).map(u => [u.id, u.level + ' · ' + u.name])]), { req: 1, hint: 'Unit berstatus Aktif dalam cakupan Anda.' }) +
+      fld('Kategori kegiatan', sel('cat', d.cat, [['', '— Pilih kategori —'], ...CATS().filter(c => c.active || c.id === d.cat).map(c => [c.id, c.name])]), { req: 1 }) +
+      fld('Judul acara', inp('title', d.title), { req: 1, cls: 'span2' }) + fld('Deskripsi', ta('desc', d.desc, 3), { cls: 'span2' }) +
+      fld('Waktu mulai', inp('start', d.start, 'datetime-local'), { req: 1 }) + fld('Waktu selesai', inp('end', d.end, 'datetime-local'), { req: 1 }) +
+      fld('Lokasi', inp('loc', d.loc, 'text', 'placeholder="Nama tempat dan alamat"'), { req: 1 }) + fld('Batas konfirmasi', inp('rsvp', d.rsvp, 'datetime-local'), { req: 1, hint: 'Alumni bisa menjawab dan mengubah jawaban sampai waktu ini.' }) + '</div></section>' +
+      '<div class="form-nav">' + (live ? '<span></span><button class="btn primary" data-act="ev-save">Simpan perubahan</button>' : '<button class="btn" data-act="ev-save">Simpan draft</button><button class="btn primary" data-act="ev-save" data-open="1">Simpan & buka acara</button>') + '</div>' +
+      note(live ? 'Jika waktu atau lokasi berubah, semua alumni yang diundang mendapat notifikasi. Jawaban yang sudah masuk tidak dihapus.' : 'Draft cukup berisi unit dan judul. Undangan baru terkirim ke alumni saat acara <b>dibuka</b>.');
+  }
+
+  /* ---------- admin: detail acara ---------- */
+  function pgAcara(id, tab) {
+    const e = EV(id);
+    if (!e || e.deletedAt) return notFound();
+    if (!inScope(e.orgUnit)) return outScope();
+    const T = { info: ['Informasi', evInfo], peserta: ['Peserta (' + INVS(id).length + ')', evPeserta], kehadiran: ['Laporan Kehadiran', evLaporan] };
+    const t = tab || 'info';
+    if (!T[t]) return notFound();
+    const b = [];
+    if (evLive(e)) b.push('<a class="btn" href="#/acara/' + id + '/edit">Edit</a>');
+    if (e.status === 'draft') b.push('<button class="btn primary" data-act="ev-open" data-id="' + id + '">Buka acara</button>');
+    if (e.status === 'dibuka') b.push((S.ctx.role === 'admin' ? '<a class="btn primary" href="#/scan/' + id + '">Scan kehadiran</a>' : '') + '<button class="btn" data-act="ev-end" data-to="selesai" data-id="' + id + '">Tandai selesai</button>');
+    if (evLive(e)) b.push('<button class="btn ghost" data-act="ev-end" data-to="batal" data-id="' + id + '">Batalkan acara</button>');
+    return '<a class="back" href="#/acara">← Kembali</a><div class="ph"><div><small class="muted">Acara · ' + esc(CAT(e.cat)) + '</small><h1>' + esc(e.title) + '</h1><p class="muted">' + (e.orgUnit ? esc(U(e.orgUnit).name) + ' · ' : '') + evTime(e) + ' · ' + esc(e.loc || 'lokasi belum diisi') + '</p>' + evBadge(e.status) +
+      '<p class="meta-line">Created: ' + esc(e.createdBy) + ', ' + fdt(e.createdAt) + ' · Updated: ' + esc(e.updatedBy) + ', ' + fdt(e.updatedAt) + '</p></div><div class="ph-act">' + b.join('') + '</div></div>' +
+      (e.status === 'batal' ? alertBox('<b>Acara dibatalkan</b><p>' + esc(e.cancelNote) + '</p>', 'dark') : '') +
+      (e.status === 'draft' ? alertBox('Acara masih <b>Draft</b>. Daftar peserta bisa disusun sekarang; undangan baru terkirim saat acara dibuka.') : '') +
+      '<nav class="tabs" aria-label="Bagian acara">' + Object.entries(T).map(([k, x]) => '<a href="#/acara/' + id + (k === 'info' ? '' : '/' + k) + '"' + (t === k ? ' class="on" aria-current="page"' : '') + '>' + x[0] + '</a>').join('') + '</nav>' +
+      '<section class="card tabbody">' + T[t][1](e) + '</section>';
+  }
+  const evInfo = e => '<dl class="kv"><dt>Unit penyelenggara</dt><dd>' + (e.orgUnit ? esc(U(e.orgUnit).name) : '–') + '</dd><dt>Kategori</dt><dd>' + esc(CAT(e.cat)) + '</dd><dt>Waktu</dt><dd>' + evTime(e) + '</dd><dt>Lokasi</dt><dd>' + esc(e.loc || '–') + '</dd><dt>Batas konfirmasi</dt><dd>' + fdt(e.rsvp) + (e.status === 'dibuka' ? (rsvpOpen(e) ? ' <span class="tag ok">Masih dibuka</span>' : ' <span class="tag">Sudah lewat</span>') : '') + '</dd></dl>' + sec('Deskripsi', e.desc) +
+    note('Status: Draft → Dibuka → Selesai. Dibatalkan bisa dari Draft atau Dibuka. Selesai dan Dibatalkan bersifat final. Selesai ditandai manual oleh admin.');
+
+  function evPeserta(e) {
+    const s = attStats(e.id);
+    return '<div class="stats">' + ['semua', 'ya', 'tidak', 'belum', 'hadir'].map(k => stat(ATT[k][0], s[k])).join('') + '</div>' +
+      '<div class="sub-h"><h3>Daftar undangan</h3>' + (evLive(e) ? '<a class="btn sm primary" href="#/acara/' + e.id + '/undang">+ Undang alumni</a>' : '') + '</div>' +
+      dataTable({
+        key: 'inv-' + e.id, ent: 'invites', softDelete: evLive(e), rows: evLive(e) ? S.invites.filter(i => i.ev === e.id) : INVS(e.id), size: 10, ph: 'Nama alumni',
+        search: i => AL(i.al).name,
+        filters: [
+          { k: 'ans', l: 'Jawaban', opts: [['belum', 'Belum jawab'], ...Object.entries(ANS)], fn: (i, v) => (i.ans || 'belum') === v },
+          { k: 'in', l: 'Kehadiran', opts: [['1', 'Sudah masuk'], ['0', 'Belum masuk']], fn: (i, v) => String(i.inAt ? 1 : 0) === v },
+        ],
+        cols: [['Nama', i => '<b>' + esc(AL(i.al).name) + '</b>'], ['Angkatan', i => AL(i.al).year], ['Domisili', i => esc(AL(i.al).city + ', ' + AL(i.al).prov)], ['Jawaban', i => ansTag(i.ans)], ['Waktu masuk', i => (i.inAt ? fdt(i.inAt) : '–')]],
+        canDelete: i => !i.inAt, actions: cancelBtn,
+      }) +
+      note('Satu alumni hanya punya satu undangan per acara. Undangan yang dihapus membuat kodenya ditolak saat scan. Alumni yang sudah tercatat masuk tidak bisa dihapus. Salah catat diperbaiki dengan <b>Batalkan kehadiran</b>: alasan wajib, tercatat di audit trail, dan QR alumni bisa dipakai lagi.') +
+      tanya('yang boleh membatalkan kehadiran adalah Admin Publikasi dan Super Admin, selama acara masih Dibuka.') +
+      tanya('undangan lewat WhatsApp menyusul. Saat ini alumni menerima undangan di aplikasi (menu Undangan Saya dan notifikasi).');
+  }
+
+  function pgUndang(id) {
+    const e = EV(id);
+    if (!e || e.deletedAt) return notFound();
+    if (!inScope(e.orgUnit)) return outScope();
+    if (!evLive(e)) return denied('Acara berstatus <b>' + EV_STATUS[e.status] + '</b> tidak bisa menambah undangan.');
+    if (!S.ui.pick || S.ui.pick.ev !== id) S.ui.pick = { ev: id, ids: [] };
+    const st = F('und'), ids = S.ui.pick.ids, rows = undangRows(id), pg = pageOf('und', rows, 10);
+    const uniq = (list, k) => [['', 'Semua'], ...[...new Set(list.map(a => a[k]))].sort().map(x => [x, x])];
+    return '<a class="back" href="#/acara/' + id + '/peserta">← Kembali ke peserta</a>' + pageHead('Undang Alumni', esc(e.title) + ' · ' + evTime(e)) +
+      (e.status === 'dibuka' && !rsvpOpen(e) ? alertBox('<b>Batas konfirmasi sudah lewat.</b> Alumni yang diundang sekarang tidak bisa menjawab dan hanya bisa dicatat hadir manual oleh petugas.', 'warn') : '') +
+      '<section class="card"><div class="dt-bar"><label class="fl grow"><span>Cari</span><input type="search" data-filter="und.q" value="' + esc(st.q || '') + '" placeholder="Nama alumni… (Enter)"></label>' +
+      fsel('und.prov', st.prov, uniq(S.alumni, 'prov'), 'Provinsi domisili') + fsel('und.city', st.city, uniq(S.alumni.filter(a => !st.prov || a.prov === st.prov), 'city'), 'Kab/Kota domisili') +
+      fsel('und.y1', st.y1, uniq(S.alumni, 'year'), 'Angkatan dari') + fsel('und.y2', st.y2, uniq(S.alumni, 'year'), 'Angkatan sampai') + fsel('und.sex', st.sex, [['', 'Semua'], ...Object.entries(SEX)], 'Jenis kelamin') +
+      '<button class="btn sm ghost" data-act="dt-reset" data-k="und">Reset filter</button></div>' +
+      '<div class="acts pick-bar"><button class="btn sm" data-act="und-all"' + (rows.length ? '' : ' disabled') + '>Pilih semua hasil filter (' + rows.length + ')</button><button class="btn sm ghost" data-act="und-none"' + (ids.length ? '' : ' disabled') + '>Kosongkan pilihan</button></div>' +
+      table(['No.', 'Nama', 'Angkatan', 'Domisili', 'Jenis kelamin'], pg.view.map((a, n) => [pg.start + n + 1, '<label class="chk"><input type="checkbox" data-pick="' + a.id + '"' + (ids.includes(a.id) ? ' checked' : '') + '> <b>' + esc(a.name) + '</b></label>', a.year, esc(a.city + ', ' + a.prov), SEX[a.sex]]), 'Tidak ada alumni yang cocok, atau semuanya sudah diundang.') + pg.html + '</section>' +
+      '<div class="form-nav"><span><b>' + ids.length + '</b> alumni terpilih</span><button class="btn primary" data-act="und-go"' + (ids.length ? '' : ' disabled') + '>Undang ' + ids.length + ' alumni</button></div>' +
+      note(INVS(id).length + ' alumni yang sudah diundang tidak ditampilkan. Pilihan tetap tersimpan saat filter diganti, jadi beberapa filter bisa digabung. Filter memakai domisili karena alumni tidak terhubung ke unit organisasi.');
+  }
+  function undangRows(id) {
+    const st = F('und'), has = new Set(INVS(id).map(i => i.al)), q = (st.q || '').toLowerCase();
+    return S.alumni.filter(a => !has.has(a.id) && (!q || a.name.toLowerCase().includes(q)) && (!st.prov || a.prov === st.prov) && (!st.city || a.city === st.city) &&
+      (!st.y1 || a.year >= +st.y1) && (!st.y2 || a.year <= +st.y2) && (!st.sex || a.sex === st.sex));
+  }
+
+  function evLaporan(e) {
+    const s = attStats(e.id), key = 'hdr-' + e.id, g2 = ATT[F(key).g] ? F(key).g : 'semua';
+    const rows = INVS(e.id).filter(ATT[g2][1]).sort((a, b) => AL(a.al).name.localeCompare(AL(b.al).name));
+    const ket = i => (ATT.tanpa[1](i) ? 'Hadir tanpa konfirmasi' : i.inAt ? 'Hadir' : i.ans === 'ya' ? (e.status === 'dibuka' ? 'Belum datang' : 'Tidak datang') : '–');
+    return '<div class="stats">' + Object.keys(ATT).map(k => stat(attLabel(k, e), s[k], k === 'hadir' ? 'hl' : '')).join('') + '</div>' +
+      '<div class="sub-h"><h3>Daftar nama: ' + attLabel(g2, e) + ' (' + rows.length + ')</h3></div>' +
+      '<div class="dt-bar no-print">' + fsel(key + '.g', g2, Object.keys(ATT).map(k => [k, attLabel(k, e)]), 'Tampilkan') + '<button class="btn" data-act="print">🖨 Cetak</button></div>' +
+      table(['No.', 'Nama', 'Angkatan', 'Domisili', 'Jawaban', 'Waktu masuk', 'Keterangan'], rows.map((i, n) => [n + 1, '<b>' + esc(AL(i.al).name) + '</b>', AL(i.al).year, esc(AL(i.al).city + ', ' + AL(i.al).prov), ansTag(i.ans), i.inAt ? fdt(i.inAt) + '<br><small class="muted">' + i.inVia + ' · ' + esc(i.inBy) + '</small>' : '–', ket(i)]), 'Tidak ada nama pada kelompok ini.') +
+      '<p class="print-only">Dicetak ' + fdt(now()) + ' oleh ' + esc(me().name) + '</p>' +
+      note('Hadir = Bersedia yang datang + Hadir tanpa konfirmasi. "Bersedia, belum datang" berubah menjadi "tidak datang" setelah acara Selesai. Cetak memuat semua nama pada kelompok terpilih, tanpa pagination.') +
+      note('Alumni yang belum menjawab atau menjawab Tidak bersedia lalu datang dihitung sebagai Hadir tanpa konfirmasi. Jawaban aslinya tidak diubah.');
+  }
+
+  /* ---------- alumni: undangan saya ---------- */
+  const myInvites = () => S.invites.filter(i => i.al === S.ctx.alumni && !i.deletedAt && EV(i.ev).status !== 'draft');
+  const rsvpBtns = (i, sm) => ['tidak', 'ya'].map(a => '<button class="btn' + (sm ? ' sm' : '') + (a === 'ya' ? ' primary' : '') + '" data-act="rsvp" data-ans="' + a + '" data-id="' + i.id + '"' + (i.ans === a ? ' disabled' : '') + '>' + (i.ans === a ? '✓ ' : '') + (a === 'ya' ? 'Bersedia' : 'Tidak Bersedia') + '</button>').join('');
+  function pgUndanganSaya() {
+    const all = myInvites().sort((a, b) => EV(a.ev).start.localeCompare(EV(b.ev).start));
+    const live = all.filter(i => EV(i.ev).status === 'dibuka'), past = all.filter(i => EV(i.ev).status !== 'dibuka').reverse();
+    const card = i => {
+      const e = EV(i.ev);
+      return '<section class="card conf"><div class="conf-h"><div><h3><a href="#/undangan/' + i.id + '">' + esc(e.title) + '</a></h3><p class="muted">' + esc(U(e.orgUnit).name) + '</p></div>' + (e.status === 'dibuka' ? ansTag(i.ans) : evBadge(e.status)) + '</div>' +
+        '<dl class="kv"><dt>Waktu</dt><dd>' + evTime(e) + '</dd><dt>Lokasi</dt><dd>' + esc(e.loc) + '</dd>' + (e.status === 'dibuka' ? '<dt>Batas konfirmasi</dt><dd>' + fdt(e.rsvp) + (rsvpOpen(e) ? '' : ' (sudah lewat)') + '</dd>' : '<dt>Jawaban saya</dt><dd>' + ansTag(i.ans) + '</dd>') + (i.inAt ? '<dt>Tercatat masuk</dt><dd>' + fdt(i.inAt) + '</dd>' : '') + '</dl>' +
+        '<div class="row-act">' + (canAnswer(i) && !i.ans ? rsvpBtns(i) : '<a class="btn' + (i.ans === 'ya' && e.status === 'dibuka' ? ' primary' : '') + '" href="#/undangan/' + i.id + '">' + (i.ans === 'ya' && e.status === 'dibuka' ? 'Lihat QR' : 'Lihat detail') + '</a>') + '</div></section>';
+    };
+    return pageHead('Undangan Saya', esc(me().name) + ' · ' + esc(me().title)) +
+      '<h3 class="sec-t">Akan datang (' + live.length + ')</h3>' + (live.map(card).join('') || empty('Belum ada undangan acara.')) +
+      (past.length ? '<h3 class="sec-t">Riwayat (' + past.length + ')</h3>' + past.map(card).join('') : '') +
+      note('Alumni hanya melihat undangannya sendiri. Acara Draft belum tampil di sini.');
+  }
+  // ponytail: pola QR hanya ilustrasi dari kode, tidak bisa dipindai. Pakai pustaka QR di implementasi.
+  function qrArt(code) {
+    let x = 7; for (const c of code) x = (x * 31 + c.charCodeAt(0)) % 2147483647;
+    const N = 25, finder = (r, c) => [[0, 0], [0, N - 7], [N - 7, 0]].map(([a, b]) => [r - a, c - b]).find(([a, b]) => a >= -1 && a <= 7 && b >= -1 && b <= 7);
+    let p = '';
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+      x = x * 16807 % 2147483647;
+      const f = finder(r, c);
+      const on = f ? (f[0] >= 0 && f[0] <= 6 && f[1] >= 0 && f[1] <= 6 && (f[0] % 6 === 0 || f[1] % 6 === 0 || (f[0] > 1 && f[0] < 5 && f[1] > 1 && f[1] < 5))) : x % 2;
+      if (on) p += 'M' + c + ' ' + r + 'h1v1h-1z';
+    }
+    return '<svg class="qr" viewBox="-2 -2 29 29" role="img" aria-label="QR undangan ' + esc(code) + '" shape-rendering="crispEdges"><path fill="#fff" d="M-2-2h29v29h-29z"/><path d="' + p + '"/></svg>';
+  }
+  function pgUndangan(id) {
+    const i = S.invites.find(x => x.id === id);
+    if (!i || !myInvites().includes(i)) return denied('Undangan ini tidak ditemukan atau bukan milik Anda.');
+    const e = EV(i.ev), can = canAnswer(i);
+    return '<a class="back" href="#/undangan">← Undangan Saya</a>' + pageHead(esc(e.title), esc(U(e.orgUnit).name) + ' · ' + esc(CAT(e.cat))) +
+      (e.status === 'batal' ? alertBox('<b>Acara dibatalkan</b><p>' + esc(e.cancelNote) + '</p>', 'dark') : '') + (e.status === 'selesai' ? alertBox('Acara sudah selesai.') : '') +
+      '<div class="grid2"><section class="card"><h3>Detail acara</h3><dl class="kv"><dt>Waktu</dt><dd>' + evTime(e) + '</dd><dt>Lokasi</dt><dd>' + esc(e.loc) + '</dd><dt>Batas konfirmasi</dt><dd>' + fdt(e.rsvp) + '</dd></dl>' + sec('Deskripsi', e.desc) + '</section>' +
+      '<section class="card"><h3>Konfirmasi kehadiran</h3><p>Jawaban saya: ' + ansTag(i.ans) + (i.ansAt ? ' <small class="muted">' + fdt(i.ansAt) + '</small>' : '') + '</p>' +
+      (i.inAt ? alertBox('<b>✓ Anda sudah tercatat masuk</b> pada ' + fdt(i.inAt) + '.') : '') +
+      (i.ans === 'ya' && e.status === 'dibuka' && !i.inAt ? '<div class="qr-box">' + qrArt(i.code) + '<b class="qr-code">' + i.code + '</b><small>Tunjukkan QR atau kode ini kepada petugas di pintu masuk. Berlaku untuk satu orang.</small></div>' : '') +
+      (can ? '<div class="row-act">' + rsvpBtns(i) + '</div><small class="hint">Jawaban bisa diubah sampai ' + fdt(e.rsvp) + '.</small>'
+        : e.status === 'dibuka' && !i.inAt ? alertBox('Batas konfirmasi sudah lewat, jawaban tidak bisa diubah.' + (i.ans === 'ya' ? '' : ' Jika tetap datang, hubungi petugas di pintu masuk.')) : '') + '</section></div>' +
+      note('QR berisi kode acak saja, tanpa nama atau data pribadi. Jika jawaban diubah menjadi Tidak Bersedia, QR hilang. Gambar QR di wireframe ini ilustrasi; untuk uji scan, pakai kode teksnya.') +
+      note('Satu QR untuk satu alumni. Membawa keluarga belum didukung.');
+  }
+
+  /* ---------- petugas: scan kehadiran ---------- */
+  function pgScan(id) {
+    if (S.ctx.role === 'teknis' && !roleUser()) return denied('Akun ini tidak punya role <b>Admin Teknis</b> yang berlaku.');
+    const evs = S.events.filter(e => e.status === 'dibuka' && !e.deletedAt && inScope(e.orgUnit)).sort((a, b) => a.start.localeCompare(b.start));
+    const e = id ? evs.find(x => x.id === id) : evs[0];
+    if (!evs.length) return pageHead('Scan Kehadiran') + empty('Tidak ada acara yang sedang dibuka di unit Anda.');
+    if (!e) return denied('Acara ini tidak sedang dibuka atau di luar unit Anda, jadi kehadiran tidak bisa dicatat.') + '<p class="blocked"><a class="btn" href="#/scan">Pilih acara lain</a></p>';
+    const L = INVS(e.id), s = attStats(e.id), q = (F('man').q || '').toLowerCase();
+    const man = L.filter(i => !i.inAt && AL(i.al).name.toLowerCase().includes(q)), pg = pageOf('man', man, 5);
+    const other = S.invites.find(i => i.ev !== e.id && i.ans === 'ya' && !i.deletedAt && EV(i.ev).status === 'dibuka');
+    const sims = [...L.filter(i => i.ans === 'ya').sort((a, b) => (a.inAt ? 1 : 0) - (b.inAt ? 1 : 0)).map(i => [i.code, AL(i.al).name + (i.inAt ? ' (sudah masuk)' : '')]), ...(other ? [[other.code, 'QR dari acara lain']] : []), ['SA-000000', 'QR tidak dikenal']];
+    return pageHead((S.ctx.role === 'admin' ? '11. ' : '') + 'Scan Kehadiran', esc(me().name)) +
+      '<section class="card"><label class="field"><span>Acara</span><select data-scanev>' + opt(evs.map(x => [x.id, x.title + ' · ' + fdt(x.start)]), e.id) + '</select></label>' +
+      '</section>' + (notStarted(e) ? alertBox('<b>Acara belum berlangsung.</b> Mulai ' + fdt(e.start) + '. Semua scan dan catat manual ditolak sampai jam mulai.<br><button class="btn sm" data-act="ev-sim" data-id="' + e.id + '">Simulasi wireframe: anggap acara sudah mulai</button>', 'warn') : '') +
+      '<div class="stats">' + stat('Hadir', s.hadir, 'hl') + stat('Bersedia', s.ya) + stat('Bersedia, belum datang', s.absen) + '</div><div role="status">' + scanResult(e) + '</div>' +
+      '<div class="grid2"><section class="card"><h3>Scan QR</h3><div class="cam"><span>KAMERA</span></div>' +
+      fld('Simulasi: arahkan kamera ke', '<select id="sc-sim">' + opt(sims) + '</select>') + '<button class="btn primary wide" data-act="scan" data-src="sc-sim" data-via="QR" data-id="' + e.id + '">Simulasikan scan</button></section>' +
+      '<section class="card"><h3>Input kode manual</h3><form>' + fld('Kode undangan', '<input id="sc-code" autocomplete="off" autocapitalize="characters" placeholder="SA-XXXXXX">', { hint: 'Dipakai jika kamera bermasalah atau QR sulit terbaca. Huruf kecil dan tanda hubung diabaikan.' }) + '<button class="btn primary wide" data-act="scan" data-src="sc-code" data-via="Kode" data-id="' + e.id + '">Periksa kode</button></form></section></div>' +
+      '<section class="card"><h3>Catat hadir tanpa kode</h3><p class="muted">Untuk alumni yang diundang tetapi belum konfirmasi, atau tidak bisa menunjukkan kodenya.</p><div class="dt-bar"><label class="fl grow"><span>Cari nama di daftar undangan</span><input type="search" data-filter="man.q" value="' + esc(F('man').q || '') + '" placeholder="Nama alumni… (Enter)"></label></div>' +
+      table(['No.', 'Nama', 'Angkatan', 'Domisili', 'Jawaban', ''], pg.view.map((i, n) => [pg.start + n + 1, '<b>' + esc(AL(i.al).name) + '</b>', AL(i.al).year, esc(AL(i.al).city), ansTag(i.ans), '<button class="btn sm" data-act="scan-man" data-id="' + i.id + '">Catat hadir</button>']), 'Nama tidak ada di daftar undangan yang belum masuk. Alumni yang tidak diundang ditolak.') + pg.html + '</section>' +
+      '<section class="card"><h3>Sudah masuk</h3>' + dataTable({
+        key: 'masuk', rows: L.filter(i => i.inAt).sort((a, b) => b.inAt.localeCompare(a.inAt)), ph: 'Nama alumni', updated: false, search: i => AL(i.al).name,
+        cols: [['Nama', i => '<b>' + esc(AL(i.al).name) + '</b>'], ['Angkatan', i => AL(i.al).year], ['Jawaban', i => ansTag(i.ans)], ['Cara', i => i.inVia]], actions: cancelBtn, metaOf: i => ({ createdBy: i.inBy, createdAt: i.inAt }),
+      }) + '</section>' +
+      note('Scan dilakukan oleh role unit <b>Admin Teknis</b>. Sebelum acara berlangsung, semua kode ditolak. Salah catat dibatalkan oleh Admin Publikasi. Tombol simulasi hanya ada di wireframe, supaya alur jawab sampai scan bisa dicoba dalam satu acara.') +
+      tanya('Super Admin juga bisa scan; Admin Teknis sebuah unit bisa scan acara unit itu dan semua unit di bawahnya; "berlangsung" dihitung dari jam mulai acara, dan scan tetap bisa sampai acara ditandai Selesai.');
+  }
+  function scanResult(e) {
+    const r = S.ui.scan;
+    if (!r || r.ev !== e.id) return '';
+    const i = r.inv && S.invites.find(x => x.id === r.inv), a = i && AL(i.al);
+    const who = a ? '<b class="scan-n">' + esc(a.name) + '</b><span>Angkatan ' + a.year + ' · ' + esc(a.city) + '</span>' : '';
+    const box = (cls, head, body) => '<div class="scan-res ' + cls + '"><strong>' + head + '</strong>' + body + '</div>';
+    if (r.kind === 'ok') return box('ok', '✓ Berhasil, silakan masuk', who + '<span>Masuk ' + jam(i.inAt) + '</span>');
+    if (r.kind === 'dup') return box('dup', '⚠ Sudah pernah masuk', who + '<span>Masuk pertama ' + fdt(i.inAt) + ', dicatat ' + esc(i.inBy) + '</span>');
+    if (r.kind === 'ask' && i.inAt) return '';
+    if (r.kind === 'ask') return box('dup', '◷ Belum menyatakan bersedia', who + '<span>Jawaban: ' + (ANS[i.ans] || 'Belum jawab') + '</span><button class="btn" data-act="scan-man" data-id="' + i.id + '">Catat hadir manual</button>');
+    return box('no', '✕ Ditolak', '<span>' + esc(r.msg) + '</span>');
+  }
+
   /* ================= PETA KONFIGURASI ================= */
   function setupSteps() {
     const lv = l => UNITS().filter(u => u.level === l).length;
-    const noAcc = UNITS().filter(u => !u.pelapor || (u.level !== 'Pusat' && !u.approver));
+    const noAcc = UNITS().filter(u => u.status === 'Aktif' && (!holders(u.id, 'Pelapor Unit').length || (u.level !== 'Pusat' && !holders(u.id, 'Approver Unit').length)));
     const activeC = S.central.filter(centralActive);
     const s = S.settings;
     return [
@@ -1123,7 +1471,7 @@
       '<ol class="setup">' + steps.map(x => '<li class="' + (x.ok ? 'ok' : '') + '"><div class="setup-n">' + x.n + '</div><div class="setup-b"><b>' + x.t + '</b><p>' + x.d + '</p><small class="muted">' + x.dep + '</small><div class="setup-s">' + (x.ok ? '✓ ' : '◷ ') + x.info + '</div>' +
         (isAdmin ? '<a class="btn sm" href="#/' + x.k + '">Buka menu ' + x.n + '</a>' : '') + '</div></li>').join('') +
       '<li class="ok go"><div class="setup-n">▶</div><div class="setup-b"><b>Siap operasional</b><p>Pelapor mulai mengirim laporan, approver memproses antrean, Admin Publikasi menerbitkan.</p></div></li></ol>' +
-      note('Nomor ini sama dengan nomor pada menu Super Admin. Menu 6–9 adalah menu operasional setelah konfigurasi selesai.') + '</section>';
+      note('Nomor ini sama dengan nomor pada menu Super Admin. Menu 6–11 adalah menu operasional setelah konfigurasi selesai.') + '</section>';
 
     const roles = '<section class="card"><h3>B. Peran pengguna (urut dari akses tertinggi)</h3><div class="roles">' + Object.entries(ROLES).map(([k, l], i) =>
       '<div class="role-c' + (S.ctx.role === k ? ' on' : '') + '"><div class="role-n">' + (i + 1) + '</div><div><b>' + l + '</b><p>' + ROLE_DESC[k] + '</p><small class="muted">Menu: ' + NAV[k].filter(x => x[0] !== 'h' && x[2]).map(x => x[2] + '. ' + x[1]).join(' · ') + (k === 'publik' ? 'Kegiatan Alumni' : '') + '</small></div></div>').join('') + '</div></section>';
@@ -1195,9 +1543,16 @@
       ['<span class="tag">🗑 Soft delete</span>', 'Tab Terhapus', 'Pelapor (draft sendiri) / Super Admin; bisa dipulihkan'],
     ]) + '</section>';
 
+    const acara = '<section class="card"><h3>G. Alur acara, undangan & kehadiran</h3><div class="flow-map">' +
+      node(1, 'Admin Publikasi', 'Buat acara', 'Dibuat <b>sebelum</b> kegiatan. Status <b>Draft</b>. Terpisah dari laporan realisasi (alur C).', '') + arrow() +
+      node(2, 'Admin Publikasi', 'Undang alumni & buka acara', 'Lewat filter domisili, angkatan, jenis kelamin, atau satu per satu. Undangan terkirim saat status menjadi <b>Dibuka</b>.', '') + arrow() +
+      node(3, 'Alumni', 'Jawab undangan', 'Bisa diubah sampai batas konfirmasi.', '', br('Bersedia', 'mendapat QR dan kode teks', 'ok') + br('Tidak bersedia / belum jawab', 'tidak mendapat QR', 'bad'), 'dec') + arrow('Hari acara') +
+      node(4, 'Admin Teknis', 'Scan di pintu masuk', 'QR, kode manual, atau dicatat manual. Baru bisa sejak jam mulai acara.', '', br('Kode sah', 'tercatat hadir', 'ok') + br('Sudah pernah masuk', 'tampil jam masuk pertama') + br('Diundang, belum konfirmasi', 'boleh dicatat hadir manual') + br('Acara belum berlangsung / tidak dikenal / acara lain / tidak diundang', 'ditolak', 'bad'), 'dec') + arrow() +
+      node(5, 'Admin Publikasi', 'Tandai selesai & cetak laporan kehadiran', 'Salah catat bisa dibatalkan sebelum acara selesai. Jumlah diundang, bersedia, hadir, tidak datang, dan daftar nama.', '', '', 'end') + '</div></section>';
+
     return pageHead('Peta Konfigurasi', 'Gambaran urutan setup, peran, dan alur aplikasi. Nilai di halaman ini mengikuti pengaturan saat ini.') +
-      '<nav class="toc">' + ['A. Urutan konfigurasi', 'B. Peran', 'C. Alur laporan', 'D. Matriks jalur', 'E. Pengaruh pengaturan', 'F. Status'].map((l, i) => '<a href="#" data-act="jump" data-t="peta-' + 'abcdef'[i] + '">' + l + '</a>').join('') + '</nav>' +
-      [setup, roles, flow, matrix, impact, st].map((h, i) => '<div id="peta-' + 'abcdef'[i] + '">' + h + '</div>').join('');
+      '<nav class="toc">' + ['A. Urutan konfigurasi', 'B. Peran', 'C. Alur laporan', 'D. Matriks jalur', 'E. Pengaruh pengaturan', 'F. Status', 'G. Alur acara'].map((l, i) => '<a href="#" data-act="jump" data-t="peta-' + 'abcdefg'[i] + '">' + l + '</a>').join('') + '</nav>' +
+      [setup, roles, flow, matrix, impact, st, acara].map((h, i) => '<div id="peta-' + 'abcdefg'[i] + '">' + h + '</div>').join('');
   }
 
   /* ================= NOTIFIKASI ================= */
@@ -1253,7 +1608,7 @@
     openModal('<h3>' + (u ? 'Edit unit' : 'Tambah ' + level) + '</h3><p class="muted">' + (u && !u.parent ? 'Unit tertinggi' : 'Induk: ' + esc(parent.name)) + '</p><div class="fgrid">' +
       fld('Nama unit', '<input id="og-name" value="' + esc(u ? u.name : level + ' ') + '">', { req: 1 }) + fld('Tingkat', '<input value="' + level + '" disabled>') +
       fld('Provinsi', '<select id="og-prov">' + opt([['—', '—'], ...PROVS.map(p => [p, p])], u ? u.prov : parent.prov) + '</select>') + fld('Kabupaten/Kota', '<input id="og-city" value="' + esc(u ? u.city : parent.city) + '">') +
-      fld('Pelapor unit', '<input id="og-pel" value="' + esc(u ? u.pelapor : '') + '">') + (level !== 'Pusat' ? fld('Approver (' + esc(S.settings.approverTitles[level]) + ')', '<input id="og-app" value="' + esc(u ? u.approver : '') + '">') : '') + '</div>' +
+      (level !== 'Pusat' ? fld('Status', '<select id="og-st">' + opt([['Aktif', 'Aktif'], ['Nonaktif', 'Nonaktif']], u ? u.status : 'Aktif') + '</select>', { hint: 'Unit nonaktif tidak bisa dipilih untuk data baru.' }) : '') + '</div><p class="hint">Pelapor ditetapkan di menu 3. Akun & Role, approver di menu 4. Approver & Penunjukan.</p>' +
       (u ? '<p class="meta-line">Created: ' + esc(u.createdBy) + ', ' + fdt(u.createdAt) + ' · Updated: ' + esc(u.updatedBy) + ', ' + fdt(u.updatedAt) + '</p>' : '') +
       mAct('org-save', 'Simpan', 'data-id="' + (id || '') + '" data-parent="' + (parentId || '') + '" data-level="' + level + '"'));
   }
@@ -1271,12 +1626,12 @@
       '<label class="chk"><input type="checkbox" id="pcn-act"' + (!c || c.active ? ' checked' : '') + '> Aktif (muncul di formulir)</label><div class="err" id="pcn-err"></div>' + metaLine(c) +
       mAct('pc-save', 'Simpan', 'data-id="' + (id || '') + '"'));
   }
-  function modalUser(id) {
+  function modalUser(id, unit) {
     const x = id ? S.users.find(u => u.id === id) : null;
-    openModal('<h3>' + (x ? 'Edit' : 'Tambah') + ' akun</h3><div class="fgrid">' + fld('Nama', '<input id="us-name" value="' + esc(x ? x.name : '') + '">', { req: 1 }) +
-      fld('Role', '<select id="us-role">' + opt(USER_ROLES.map(r => [r, r]), x ? x.role : 'Pelapor Unit') + '</select>') +
-      fld('Unit (scope)', '<select id="us-unit">' + opt(UNITS().map(u => [u.id, u.level + ' · ' + u.name]), x ? x.unit : 'P') + '</select>', { cls: 'span2' }) +
-      fld('Berlaku mulai', '<input type="date" id="us-from" value="' + esc(x ? x.from : today()) + '">') + fld('Berlaku sampai (opsional)', '<input type="date" id="us-until" value="' + esc(x ? x.until : '') + '">') + '</div>' +
+    openModal('<h3>' + (x ? 'Edit' : 'Tambah') + ' akun</h3>' + (unit ? '<p class="muted">Approver baru untuk ' + esc(U(unit).name) + '</p>' : '') + '<div class="fgrid">' + fld('Nama', '<input id="us-name" value="' + esc(x ? x.name : '') + '">', { req: 1 }) +
+      fld('Role', '<select id="us-role">' + opt(USER_ROLES.map(r => [r, r]), x ? x.role : unit ? 'Approver Unit' : 'Pelapor Unit') + '</select>', { hint: 'Approver Pusat ditetapkan di menu 4, bagian Otoritas persetujuan Pusat.' }) +
+      fld('Unit (scope)', '<select id="us-unit">' + opt(UNITS().filter(u => u.status === 'Aktif' || u.id === unit || (x && u.id === x.unit)).map(u => [u.id, u.level + ' · ' + u.name]), x ? x.unit : unit || 'P') + '</select>', { cls: 'span2' }) +
+      fld('Berlaku mulai', '<input type="date" id="us-from" value="' + esc(x ? x.from : today()) + '">') + fld('Berlaku sampai (opsional)', '<input type="date" id="us-until" value="' + esc(x ? x.until : '') + '">', { hint: 'Tanggal ini masih termasuk berlaku.' }) + '</div>' +
       '<div class="err" id="us-err"></div>' + metaLine(x) + mAct('user-save', 'Simpan', 'data-id="' + (id || '') + '"'));
   }
   function modalCentral(id) {
@@ -1284,8 +1639,27 @@
     openModal('<h3>' + (c ? 'Edit penunjukan' : 'Tunjuk pejabat approver Pusat') + '</h3><div class="fgrid">' + fld('Nama pejabat', '<input id="ce-name" value="' + esc(c ? c.name : '') + '">', { req: 1 }) +
       fld('Jenis', '<select id="ce-type">' + opt([['Pejabat Ditunjuk', 'Pejabat Ditunjuk'], ['Ketua Umum', 'Ketua Umum']], c ? c.type : 'Pejabat Ditunjuk') + '</select>') +
       fld('Dasar penunjukan', '<input id="ce-basis" value="' + esc(c ? c.basis : '') + '" placeholder="No. SK / surat tugas">', { req: 1, cls: 'span2' }) +
-      fld('Tanggal mulai', '<input type="date" id="ce-start" value="' + esc(c ? c.start : today()) + '">', { req: 1 }) + fld('Tanggal berakhir (opsional)', '<input type="date" id="ce-end" value="' + esc(c ? c.end : '') + '">') + '</div>' +
+      fld('Tanggal mulai', '<input type="date" id="ce-start" value="' + esc(c ? c.start : today()) + '">', { req: 1 }) + fld('Tanggal berakhir (opsional)', '<input type="date" id="ce-end" value="' + esc(c ? c.end : '') + '">', { hint: 'Tanggal ini masih termasuk berlaku.' }) + '</div>' +
       '<div class="err" id="ce-err"></div>' + metaLine(c) + mAct('central-save', 'Simpan penunjukan', 'data-id="' + (id || '') + '"'));
+  }
+  function modalEnd(ent, id) {
+    const x = COLL[ent]().find(i => i.id === id);
+    openModal('<h3>Akhiri ' + (ent === 'central' ? 'penunjukan' : 'role') + '?</h3><p><b>' + esc(x.name) + '</b>' + (x.role ? ' · ' + esc(x.role) + ' · ' + esc(U(x.unit).name) : '') + '</p><p>Masih berlaku sampai akhir hari ini, ' + fd(today()) + '. Mulai besok statusnya Berakhir.</p>' + mAct('end-go', 'Akhiri', 'data-ent="' + ent + '" data-id="' + id + '"'));
+  }
+  function modalEvEnd(id, to) {
+    const e = EV(id), s = attStats(id), batal = to === 'batal';
+    openModal('<h3>' + (batal ? 'Batalkan acara?' : 'Tandai acara selesai?') + '</h3><p><b>' + esc(e.title) + '</b></p>' +
+      (batal ? '<p>' + (e.status === 'dibuka' ? s.semua + ' alumni yang diundang mendapat pemberitahuan dan QR tidak berlaku lagi.' : 'Undangan belum pernah terkirim, jadi tidak ada pemberitahuan ke alumni.') + ' Pembatalan tidak bisa diurungkan.</p><label class="field"><span>Alasan <em>*</em></span><textarea id="ee-note" rows="3"></textarea></label><div class="err" id="ee-err"></div>'
+        : (new Date(e.start) > new Date() ? alertBox('Menurut jadwal, acara ini belum dimulai (' + fdt(e.start) + ').', 'warn') : '') + '<p>' + s.hadir + ' hadir, ' + s.absen + ' bersedia tetapi tidak datang. Setelah selesai, kehadiran tidak bisa ditambah lagi.</p>') +
+      mAct('ev-end-go', batal ? 'Batalkan acara' : 'Tandai selesai', 'data-id="' + id + '" data-to="' + to + '"'));
+  }
+  function modalCancelIn(id) {
+    const i = S.invites.find(x => x.id === id);
+    openModal('<h3>Batalkan kehadiran?</h3><p><b>' + esc(AL(i.al).name) + '</b> · masuk ' + fdt(i.inAt) + ', dicatat ' + esc(i.inBy) + '</p><p class="muted">Alumni kembali berstatus belum masuk. Pembatalan tercatat di audit trail.</p><label class="field"><span>Alasan <em>*</em></span><textarea id="ic-note" rows="2"></textarea></label><div class="err" id="ic-err"></div>' + mAct('in-cancel-go', 'Batalkan kehadiran', 'data-id="' + id + '"'));
+  }
+  function modalMan(id) {
+    const i = S.invites.find(x => x.id === id), a = AL(i.al);
+    openModal('<h3>Catat hadir manual?</h3><p><b>' + esc(a.name) + '</b> · Angkatan ' + a.year + ' · ' + esc(a.city) + '</p><p>Jawaban: ' + ansTag(i.ans) + '</p><p class="muted">Cocokkan identitas alumni dulu. ' + (i.ans === 'ya' ? '' : 'Di laporan akan tercatat sebagai hadir tanpa konfirmasi.') + '</p>' + mAct('scan-man-go', 'Catat hadir', 'data-id="' + id + '"'));
   }
   function modalDel(ent, id) {
     const x = COLL[ent]().find(i => i.id === id);
@@ -1310,10 +1684,17 @@
     ['Disetujui & dipublikasikan', 'publik', 'Y1', 'k1', '#/publik', 'Tampil dan dapat difilter.'],
     ['Pelapor mencoba menyetujui laporannya sendiri', 'pusat', 'Y1', 'k2', '#/laporan/r5', 'Umar Faruq adalah pelapor sekaligus pejabat ditunjuk, sehingga diblokir.'],
     ['Pejabat approver Pusat sudah tidak aktif', 'pusat', 'Y1', 'k3', '#/dashboard', 'Antrean kosong dan muncul peringatan.'],
+    ['Admin Publikasi mengundang alumni lewat filter', 'publikasi', 'Y1', 'k1', '#/acara/e2/undang', 'Saring domisili / angkatan, pilih, lalu undang.'],
+    ['Alumni menjawab undangan', 'alumni', 'Y1', 'k1', '#/undangan/i13', 'Pilih Bersedia, lalu QR dan kode muncul.', 'a1'],
+    ['Admin Teknis scan di pintu masuk', 'teknis', 'Y1', 'k1', '#/scan/e1', 'Coba QR sah, scan ulang, acara lain, dan catat manual.'],
+    ['Scan sebelum acara berlangsung', 'teknis', 'Y1', 'k1', '#/scan/e6', 'Ditolak: Acara belum berlangsung.'],
+    ['Salah catat hadir', 'publikasi', 'Y1', 'k1', '#/acara/e1/peserta', 'Batalkan kehadiran, lalu alumni bisa scan lagi.'],
+    ['Batas konfirmasi sudah lewat', 'alumni', 'Y1', 'k1', '#/undangan/i20', 'Jawaban terkunci dan QR tidak tersedia.', 'a2'],
+    ['Laporan kehadiran acara selesai', 'publikasi', 'Y1', 'k1', '#/acara/e3/kehadiran', 'Rekap, daftar nama, dan cetak.'],
   ];
   function modalScn() {
     openModal('<h3>Skenario uji penerimaan (UAT)</h3><p class="muted">Klik "Coba" untuk berpindah ke peran & halaman yang sesuai.</p><ol class="scn">' +
-      SCN.map((s, i) => '<li><div><b>' + s[0] + '</b><small>' + ROLES[s[1]] + (s[1] === 'pelapor' || s[1] === 'approver' ? ' · ' + esc(U(s[2]).name) : s[1] === 'pusat' ? ' · ' + esc(S.central.find(c => c.id === s[3]).name) : '') + ' — ' + s[5] + '</small></div><button class="btn sm" data-act="scn-go" data-i="' + i + '">Coba</button></li>').join('') + '</ol>');
+      SCN.map((s, i) => '<li><div><b>' + s[0] + '</b><small>' + ROLES[s[1]] + (s[1] === 'pelapor' || s[1] === 'approver' ? ' · ' + esc(U(s[2]).name) : s[1] === 'pusat' ? ' · ' + esc(S.central.find(c => c.id === s[3]).name) : s[6] ? ' · ' + esc(AL(s[6]).name) : '') + ' — ' + s[5] + '</small></div><button class="btn sm" data-act="scn-go" data-i="' + i + '">Coba</button></li>').join('') + '</ol>');
   }
 
   /* ================= aksi ================= */
@@ -1330,7 +1711,7 @@
     login: () => { S.ctx.role = 'pelapor'; go('#/dashboard'); },
     reset: () => { if (confirm('Kembalikan semua data wireframe ke kondisi awal?')) { try { localStorage.removeItem(LS); } catch (e) { /* abaikan */ } S = g.makeSeed(); go('#/dashboard'); toast('Data direset'); } },
     scn: modalScn,
-    'scn-go': el => { const s = SCN[+el.dataset.i]; S.ctx.role = s[1]; S.ctx.unit = s[2]; S.ctx.person = s[3]; S.ui.form = null; closeModal(); go(s[4]); },
+    'scn-go': el => { const s = SCN[+el.dataset.i]; S.ctx.role = s[1]; S.ctx.unit = s[2]; S.ctx.person = s[3]; if (s[6]) S.ctx.alumni = s[6]; S.ui.form = null; closeModal(); go(s[4]); },
     tab: el => { S.ui.tab = el.dataset.tab; render(); },
     setf: el => { setFilter(el.dataset.k, el.dataset.v); render(); },
     'dt-reset': el => { const o = S.ui.filters[el.dataset.k] || {}; S.ui.filters[el.dataset.k] = { size: o.size, trash: o.trash }; render(); },
@@ -1346,12 +1727,14 @@
       const ent = el.dataset.ent, x = COLL[ent]().find(i => i.id === el.dataset.id);
       x.deletedAt = now(); x.deletedBy = me().name; x.deleteNote = val('sd-note').trim();
       audit(ent === 'reports' ? x : null, 'Soft delete', ENT_LABEL[ent] + ': ' + labelOf(x) + (x.deleteNote ? ' · ' + x.deleteNote : ''));
+      if (ent === 'invites' && EV(x.ev).status === 'dibuka') notify('alumni:' + x.al, 'Undangan Anda untuk ' + EV(x.ev).title + ' dibatalkan.', '#/undangan');
       closeModal(); toast('Dipindahkan ke tab Terhapus'); render();
     },
     srestore: el => {
       const ent = el.dataset.ent, x = COLL[ent]().find(i => i.id === el.dataset.id);
       x.deletedAt = null; x.deletedBy = null; x.deleteNote = ''; touch(x);
       audit(ent === 'reports' ? x : null, 'Pulihkan data', ENT_LABEL[ent] + ': ' + labelOf(x));
+      if (ent === 'invites' && EV(x.ev).status === 'dibuka') notifyInv(x, inviteText(EV(x.ev)));
       toast('Data dipulihkan'); render();
     },
 
@@ -1422,7 +1805,7 @@
       if (!name) return;
       let u = el.dataset.id ? U(el.dataset.id) : null;
       if (!u) { u = stamp({ id: 'u' + uid(), parent: el.dataset.parent, level: el.dataset.level, status: 'Aktif' }); S.units.push(u); }
-      Object.assign(u, { name, prov: val('og-prov'), city: val('og-city') || '—', pelapor: val('og-pel'), approver: u.level === 'Pusat' ? null : val('og-app') });
+      Object.assign(u, { name, prov: val('og-prov'), city: val('og-city') || '—', status: val('og-st') || 'Aktif' });
       touch(u); audit(null, el.dataset.id ? 'Ubah unit organisasi' : 'Tambah unit organisasi', name); closeModal(); toast('Unit disimpan'); render();
     },
     'cat-open': el => modalCat(el.dataset.id),
@@ -1448,27 +1831,79 @@
       audit(null, el.dataset.id ? 'Ubah kategori peserta' : 'Tambah kategori peserta', (old && old !== n ? old + ' → ' : '') + n); closeModal(); toast('Kategori peserta disimpan'); render();
     },
     'pc-toggle': el => { const c = S.partCats.find(x => x.id === el.dataset.id); c.active = !c.active; touch(c); audit(null, 'Ubah status kategori peserta', c.name); render(); },
-    'user-open': el => modalUser(el.dataset.id),
+    'user-open': el => modalUser(el.dataset.id, el.dataset.unit),
     'user-save': el => {
       const n = val('us-name').trim();
-      if (!n) { setErr('us-err', 'Nama wajib diisi.'); return; }
+      if (!n || !val('us-from')) { setErr('us-err', 'Nama dan tanggal mulai wajib diisi.'); return; }
+      if (val('us-role') === 'Approver Unit' && val('us-unit') === 'P') { setErr('us-err', 'Approver Pusat hanya lewat penunjukan di menu 4, bukan role Approver Unit.'); return; }
+      if (val('us-until') && val('us-until') < val('us-from')) { setErr('us-err', 'Tanggal berakhir tidak boleh sebelum tanggal mulai.'); return; }
       let x = el.dataset.id && S.users.find(u => u.id === el.dataset.id);
-      if (!x) { x = stamp({ id: 'us' + uid(), status: 'Aktif' }); S.users.push(x); }
+      if (!x) { x = stamp({ id: 'us' + uid() }); S.users.push(x); }
       Object.assign(x, { name: n, role: val('us-role'), unit: val('us-unit'), from: val('us-from'), until: val('us-until') }); touch(x);
       audit(null, el.dataset.id ? 'Ubah akun' : 'Tambah akun', n + ' · ' + x.role); closeModal(); toast('Akun disimpan'); render();
     },
     'central-open': el => modalCentral(el.dataset.id),
     'central-save': el => {
       if (!val('ce-name').trim() || !val('ce-basis').trim()) { setErr('ce-err', 'Nama dan dasar penunjukan wajib diisi.'); return; }
+      if (!val('ce-start') || (val('ce-end') && val('ce-end') < val('ce-start'))) { setErr('ce-err', val('ce-start') ? 'Tanggal berakhir tidak boleh sebelum tanggal mulai.' : 'Tanggal mulai wajib diisi.'); return; }
       let c = el.dataset.id && S.central.find(x => x.id === el.dataset.id);
-      if (!c) { c = stamp({ id: 'k' + uid(), status: 'Aktif' }); S.central.push(c); }
+      if (!c) { c = stamp({ id: 'k' + uid() }); S.central.push(c); }
       Object.assign(c, { name: val('ce-name').trim(), type: val('ce-type'), basis: val('ce-basis').trim(), start: val('ce-start'), end: val('ce-end') });
-      if (!c.end || c.end >= today()) c.status = 'Aktif';
       touch(c); audit(null, el.dataset.id ? 'Ubah penunjukan Pusat' : 'Tunjuk pejabat Pusat', c.name + ' · ' + c.basis); closeModal(); toast('Penunjukan disimpan'); render();
     },
-    'central-end': el => { const c = S.central.find(x => x.id === el.dataset.id); c.status = 'Berakhir'; c.end = c.end && c.end < today() ? c.end : today(); touch(c); audit(null, 'Akhiri penunjukan', c.name); render(); },
+    'end-open': el => modalEnd(el.dataset.ent, el.dataset.id),
+    'end-go': el => { const ent = el.dataset.ent, x = COLL[ent]().find(i => i.id === el.dataset.id); x[ent === 'central' ? 'end' : 'until'] = today(); touch(x); audit(null, ent === 'central' ? 'Akhiri penunjukan' : 'Akhiri role', x.name); closeModal(); toast('Berlaku sampai akhir hari ini'); render(); },
+
+    /* acara, undangan & kehadiran */
+    'ev-save': el => {
+      const f = S.ui.form, d = f.data, open = el.dataset.open === '1';
+      let e = f.id && EV(f.id);
+      const live = !!e && e.status === 'dibuka';
+      f.errs = open || live ? validateEv(d, open) : String(d.title).trim() && d.orgUnit ? [] : ['Unit penyelenggara dan judul wajib diisi untuk menyimpan draft.'];
+      if (f.errs.length) { render(); scrollTo(0, 0); return; }
+      if (!e) { e = stamp({ id: 'e' + uid(), status: 'draft' }); S.events.unshift(e); }
+      const moved = live && ['start', 'end', 'loc'].some(k => e[k] !== d[k]);
+      EV_KEYS.forEach(k => { e[k] = String(d[k]).trim(); }); touch(e);
+      audit(null, f.id ? 'Ubah acara' : 'Buat acara', e.title);
+      if (moved) INVS(e.id).forEach(i => notifyInv(i, 'Perubahan jadwal/lokasi: ' + e.title + ', ' + evTime(e) + ' di ' + e.loc + '.'));
+      if (open) openEvent(e);
+      S.ui.form = null; toast(open ? 'Acara dibuka' : 'Acara disimpan'); go('#/acara/' + e.id + (f.id ? '' : '/peserta'));
+    },
+    'ev-open': el => {
+      const e = EV(el.dataset.id), errs = validateEv(e, true);
+      if (errs.length) { S.ui.form = null; pgAcaraForm(e.id); S.ui.form.errs = errs; go('#/acara/' + e.id + '/edit'); return; }
+      openEvent(e); toast('Acara dibuka, undangan terkirim'); render();
+    },
+    'ev-end': el => modalEvEnd(el.dataset.id, el.dataset.to),
+    'ev-end-go': el => {
+      const e = EV(el.dataset.id), batal = el.dataset.to === 'batal', n = val('ee-note').trim(), wasOpen = e.status === 'dibuka';
+      if (batal && !n) { setErr('ee-err', 'Alasan wajib diisi.'); return; }
+      e.status = el.dataset.to; touch(e);
+      if (batal) { e.cancelNote = n; if (wasOpen) INVS(e.id).forEach(i => notifyInv(i, 'Acara dibatalkan: ' + e.title + '. ' + n)); }
+      audit(null, batal ? 'Batalkan acara' : 'Selesaikan acara', e.title + (n ? ' · ' + n : '')); closeModal(); toast(batal ? 'Acara dibatalkan' : 'Acara selesai'); render();
+    },
+    'und-all': () => { const p = S.ui.pick; p.ids = [...new Set([...p.ids, ...undangRows(p.ev).map(a => a.id)])]; render(); },
+    'und-none': () => { S.ui.pick.ids = []; render(); },
+    'und-go': () => { const p = S.ui.pick, e = EV(p.ev), n = invite(e, p.ids); S.ui.pick = null; toast(n + ' alumni ' + (e.status === 'dibuka' ? 'diundang' : 'masuk daftar undangan')); go('#/acara/' + e.id + '/peserta'); },
+    rsvp: el => { const i = S.invites.find(x => x.id === el.dataset.id), a = el.dataset.ans; toast(answer(i, a) ? 'Jawaban disimpan: ' + ANS[a] : 'Jawaban tidak bisa diubah lagi'); if (a === 'ya') go('#/undangan/' + i.id); else render(); },
+    scan: el => {
+      const raw = val(el.dataset.src), byCode = el.dataset.src === 'sc-code';
+      if (!raw.trim()) { toast('Masukkan kode dulu'); return; }
+      S.ui.scan = Object.assign({ ev: el.dataset.id }, checkIn(el.dataset.id, raw, el.dataset.via)); render();
+      if (byCode) document.getElementById('sc-code').focus({ preventScroll: true });
+      showScan();
+    },
+    'scan-man': el => { const i = S.invites.find(x => x.id === el.dataset.id), msg = notStarted(EV(i.ev)); if (msg) { S.ui.scan = { ev: i.ev, kind: 'no', msg }; render(); showScan(); } else modalMan(i.id); },
+    // hanya alat bantu wireframe: majukan jam mulai supaya scan bisa dicoba
+    'ev-sim': el => { const e = EV(el.dataset.id), d = new Date(); e.start = today() + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()); if (e.rsvp > e.start) e.rsvp = e.start; S.ui.scan = null; toast('Simulasi: acara dianggap sudah mulai'); render(); },
+    'in-cancel': el => modalCancelIn(el.dataset.id),
+    'in-cancel-go': el => { const n = val('ic-note').trim(); if (!n) { setErr('ic-err', 'Alasan wajib diisi.'); return; } const ok = cancelIn(S.invites.find(x => x.id === el.dataset.id), n); closeModal(); toast(ok ? 'Kehadiran dibatalkan' : 'Kehadiran tidak bisa dibatalkan'); render(); },
+    'scan-man-go': el => { const i = S.invites.find(x => x.id === el.dataset.id); S.ui.scan = { ev: i.ev, kind: markIn(i, 'Manual') ? 'ok' : 'dup', inv: i.id }; closeModal(); render(); showScan(); },
+    print: () => g.print(),
     'settings-save': () => { S.settings.updatedBy = me().name; S.settings.updatedAt = now(); audit(null, 'Ubah pengaturan', ''); toast('Pengaturan disimpan'); render(); },
   };
+  // Di HP hasil scan ada di atas area kamera, jadi harus digulir ke layar.
+  const showScan = () => { const el = document.querySelector('.scan-res'); if (el) el.scrollIntoView({ block: 'center' }); };
   function newReport() {
     const r = stamp({ id: 'r' + Date.now(), no: nextNo(), orgUnit: S.ctx.unit, reporter: me().name, status: 'draft', approvals: [], versions: [], version: 0, pub: {}, chain: null, step: 0, involved: [], areas: [], photos: [], breakdown: [], pc: {}, pic: {} });
     S.reports.unshift(r); audit(r, 'Buat draft', '');
@@ -1498,10 +1933,13 @@
         S.ctx[ds.ctx] = t.value;
         if (ds.ctx === 'role') {
           if (t.value === 'approver' && S.ctx.unit === 'P') S.ctx.unit = 'Y1';
+          if (UNIT_ROLE[t.value] && !roleUsers(t.value).some(x => x.id === S.ctx[t.value])) S.ctx[t.value] = (roleUsers(t.value)[0] || {}).id || '';
           S.ui.form = null;
-          location.hash = t.value === 'publik' ? '#/publik' : '#/dashboard';
+          location.hash = '#/' + homeOf(t.value);
         }
         if (ds.ctx === 'unit' || ds.ctx === 'person') { S.ui.form = null; if (!/^#\/(dashboard|laporan|konfirmasi|riwayat|notifikasi|peta)?$/.test(location.hash)) location.hash = '#/dashboard'; }
+        if (UNIT_ROLE[ds.ctx]) { S.ui.form = null; const h = location.hash.match(/^#\/(acara|scan)\//); if (h) location.hash = '#/' + h[1]; }
+        if (ds.ctx === 'alumni' && location.hash.startsWith('#/undangan/')) location.hash = '#/undangan';
         render(); return;
       }
       if (ds.f !== undefined && S.ui.form) {
@@ -1513,7 +1951,9 @@
         return;
       }
       if (ds.farr && S.ui.form) { const a = S.ui.form.data[ds.farr]; const i = a.indexOf(t.value); if (t.checked && i < 0) a.push(t.value); if (!t.checked && i >= 0) a.splice(i, 1); render(); return; }
-      if (ds.filter) { setFilter(ds.filter, t.value); render(); return; }
+      if (ds.pick) { const a = S.ui.pick.ids, i = a.indexOf(ds.pick); if (i < 0) a.push(ds.pick); else a.splice(i, 1); render(); return; }
+      if (ds.scanev !== undefined) { S.ui.scan = null; go('#/scan/' + t.value); return; }
+      if (ds.filter) { if (ds.filter === 'und.prov') F('und').city = ''; setFilter(ds.filter, t.value); render(); return; }
       if (ds.s) { setPath(S.settings, ds.s, t.type === 'checkbox' ? t.checked : ds.num !== undefined ? Math.max(1, Number(t.value) || 1) : t.value); save(); if (t.type === 'radio' || t.type === 'checkbox') render(); return; }
       if (ds.sarr) { const a = S.settings[ds.sarr]; const i = a.indexOf(t.value); if (t.checked && i < 0) a.push(t.value); if (!t.checked && i >= 0) a.splice(i, 1); save(); return; }
       if (t.name === 'dec') {
@@ -1526,7 +1966,7 @@
   }
 
   /* ================= start ================= */
-  g.__wf = { get S() { return S; }, resolve, load, ACT, decide, submit, finalize, confirmInvolvement, validate, similar, delGuard };
+  g.__wf = { get S() { return S; }, resolve, load, ACT, decide, submit, finalize, confirmInvolvement, validate, similar, delGuard, invite, openEvent, answer, checkIn, markIn, cancelIn, attStats, validateEv, period, holderNames };
   if (typeof document !== 'undefined' && document.getElementById && document.getElementById('app')) {
     load(); bind(); render();
   }

@@ -1,0 +1,90 @@
+/* Jalankan: node tests/acara.test.js */
+'use strict';
+const assert = require('assert');
+require('../assets/data.js');
+require('../assets/app.js');
+const W = globalThis.__wf;
+W.load();
+const S = W.S, inv = (ev, al) => S.invites.find(i => i.ev === ev && i.al === al);
+const iso = d => { const x = new Date(Date.now() + d * 864e5); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+
+// semua halaman bisa dibuka semua peran tanpa error dan tanpa nilai bocor
+const routes = ['', 'dashboard', 'laporan', 'laporan/baru', 'laporan/r1', 'laporan/r5', 'konfirmasi', 'riwayat', 'notifikasi', 'organisasi', 'kategori', 'akun', 'penunjukan', 'pengaturan', 'audit', 'terbit', 'publik', 'publik/r8', 'peta',
+  'acara', 'acara/baru', 'acara/e1', 'acara/e1/edit', 'acara/e1/undang', 'acara/e6/undang', ...['e1', 'e2', 'e3', 'e4', 'e5', 'e6'].flatMap(e => ['acara/' + e, 'acara/' + e + '/peserta', 'acara/' + e + '/kehadiran']), 'scan', 'scan/e1', 'scan/e3', 'undangan', 'undangan/i1', 'undangan/i13'];
+['admin', 'pusat', 'publikasi', 'approver', 'pelapor', 'teknis', 'alumni', 'publik'].forEach(role => routes.forEach(r => {
+  S.ctx.role = role;
+  const html = W.resolve(r.split('/').filter(Boolean));
+  assert(html && !/undefined|NaN|\[object/.test(html), role + ' #/' + r);
+  if (/^acara/.test(r) && !['admin', 'publikasi'].includes(role)) assert(html.includes('Tidak ada akses'), role + ' tidak boleh buka ' + r);
+  if (/^scan/.test(r) && !['admin', 'teknis'].includes(role)) assert(html.includes('Tidak ada akses'));
+}));
+
+// masa berlaku: tanggal berakhir inklusif
+assert.equal(W.period(iso(-9), iso(0)), 'Aktif');
+assert.equal(W.period(iso(-9), iso(-1)), 'Berakhir');
+assert.equal(W.period(iso(1), ''), 'Terjadwal');
+assert.deepEqual(W.holderNames('C1', 'Approver Unit'), ['Zainal Abidin', 'Mukhlis Anwar']);
+assert.deepEqual(W.holderNames('R4', 'Approver Unit'), []);
+
+// undang: satu alumni satu undangan per acara
+S.ctx.role = 'admin';
+const e2 = S.events.find(e => e.id === 'e2');
+assert.equal(W.invite(e2, ['a1', 'a20']), 1);
+const baru = inv('e2', 'a20');
+
+// jawab, ubah jawaban, lalu scan
+S.ctx.role = 'alumni'; S.ctx.alumni = 'a20';
+assert(W.answer(baru, 'tidak') && W.answer(baru, 'ya'));
+S.ctx.role = 'teknis';
+assert(/belum berlangsung/.test(W.checkIn('e2', baru.code, 'QR').msg) && !W.markIn(baru, 'Manual') && !baru.inAt, 'ditolak sebelum mulai');
+e2.start = iso(0) + 'T00:00';
+assert.equal(W.checkIn('e2', inv('e2', 'a11').code, 'QR').kind, 'ask');
+assert.equal(W.checkIn('e1', baru.code, 'QR').kind, 'no'); // acara lain
+assert.equal(W.checkIn('e2', 'SA-000000', 'Kode').kind, 'no');
+assert.equal(W.checkIn('e2', '', 'Kode').kind, 'no');
+assert.equal(W.checkIn('e2', ' ' + baru.code.toLowerCase().replace('-', ' '), 'Kode').kind, 'ok');
+const first = baru.inAt;
+assert.equal(W.checkIn('e2', baru.code, 'QR').kind, 'dup');
+assert.equal(baru.inAt, first);
+assert(!W.answer(baru, 'tidak'), 'jawaban terkunci setelah masuk');
+assert(!W.answer(inv('e6', 'a2'), 'ya'), 'jawaban terkunci setelah batas konfirmasi');
+assert.equal(W.checkIn('e3', inv('e3', 'a9').code, 'QR').kind, 'no', 'acara selesai');
+
+// batalkan kehadiran: hanya Admin Publikasi / Super Admin dalam cakupan, tercatat, lalu bisa scan lagi
+assert(!W.cancelIn(baru, 'x'), 'Admin Teknis tidak boleh');
+const uid = (name) => S.users.find(u => u.name === name).id;
+S.ctx.role = 'publikasi'; S.ctx.publikasi = uid('Rofiatul Jannah');
+assert(!W.cancelIn(baru, 'x'), 'Cabang tidak boleh mengubah acara Wilayah');
+S.ctx.publikasi = uid('Fajar Shodiq');
+assert(!W.cancelIn(baru, '') && W.cancelIn(baru, 'salah orang') && !baru.inAt);
+assert(S.audit[0].action === 'Batalkan kehadiran' && S.audit[0].detail.includes('salah orang'));
+// cakupan: unit sendiri + di bawahnya
+S.ctx.publikasi = uid('Rofiatul Jannah');
+assert(!W.resolve(['acara', 'e1']).includes('Tidak ada akses') && !W.resolve(['acara', 'e6']).includes('Tidak ada akses'));
+['e2', 'e3', 'e4'].forEach(x => ['peserta', 'edit', 'undang'].forEach(t => assert(W.resolve(['acara', x, t]).includes('Tidak ada akses'), x + t)));
+S.ctx.role = 'teknis'; S.ctx.teknis = uid('Bahtiar Efendi');
+assert(W.resolve(['scan', 'e2']).includes('Tidak ada akses') && !W.resolve(['scan', 'e1']).includes('Tidak ada akses'));
+assert.equal(W.checkIn('e2', baru.code, 'QR').kind, 'ok');
+
+// catat manual & undangan terhapus
+assert(W.markIn(inv('e2', 'a7'), 'Manual') && !W.markIn(inv('e2', 'a7'), 'Manual'));
+inv('e2', 'a2').deletedAt = new Date().toISOString();
+assert.equal(W.checkIn('e2', inv('e2', 'a2').code, 'QR').kind, 'no');
+const lama = inv('e2', 'a2').code;
+W.invite(e2, ['a2']);
+assert(inv('e2', 'a2').code !== lama && S.invites.filter(i => i.ev === 'e2' && i.al === 'a2').length === 1);
+
+// rekap saling cocok
+S.events.forEach(e => {
+  const s = W.attStats(e.id);
+  assert.equal(s.semua, s.ya + s.tidak + s.belum);
+  assert.equal(s.hadir, s.ya - s.absen + s.tanpa);
+});
+
+// validasi acara
+const ok = { orgUnit: 'C1', cat: 'k1', title: 'x', start: iso(3) + 'T08:00', end: iso(3) + 'T10:00', loc: 'y', rsvp: iso(2) + 'T08:00' };
+assert.equal(W.validateEv(ok, true).length, 0);
+assert.equal(W.validateEv({ ...ok, end: ok.start }, true).length, 1);
+assert.equal(W.validateEv({ ...ok, rsvp: iso(4) + 'T08:00' }, true).length, 1);
+assert.equal(W.validateEv({ ...ok, rsvp: iso(-1) + 'T08:00' }, true).length, 1);
+console.log('OK');
