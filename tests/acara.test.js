@@ -111,4 +111,68 @@ assert.equal(masuk('arif.rahmatullah', 'salah'), masuk('tidak.ada', 'salah'));
 ['', '', ''].forEach(() => masuk('arif.rahmatullah', 'salah'));
 assert.equal(masuk('arif.rahmatullah', 'alumni123'), 'lock');
 assert.equal(S.ctx.role, 'publik');
+
+// tidak menjawab sampai batas konfirmasi = tidak bersedia (otomatis)
+W.load();
+{
+  const S = W.S, inv = (ev, al) => S.invites.find(i => i.ev === ev && i.al === al), R = id => S.reports.find(r => r.id === id);
+  const as = (role, o) => Object.assign(S.ctx, { role }, o), user = n => S.users.find(u => u.name === n);
+  assert.equal(W.ansOf(inv('e6', 'a2')), 'auto');
+  assert.equal(W.ansOf(inv('e2', 'a1')), null);
+  assert.equal(W.ansOf(inv('e5', 'a18')), null, 'acara batal');
+  S.events.find(e => e.id === 'e6').rsvp = iso(1) + 'T08:00';
+  as('alumni', { alumni: 'a2' });
+  assert(W.ansOf(inv('e6', 'a2')) === null && W.answer(inv('e6', 'a2'), 'ya'), 'batas diperpanjang');
+
+  // jawaban dibatalkan setelah batas konfirmasi: harus pilih lagi, otomatis tidak bersedia setelah tanggal acara berakhir
+  const e6 = S.events.find(e => e.id === 'e6'), batal = inv('e6', 'a1');
+  e6.rsvp = iso(-1) + 'T08:00';
+  as('alumni', { alumni: 'a1' });
+  assert(W.undoAnswer(batal) && W.ansOf(batal) === null);
+  assert(W.resolve(['undangan', batal.id]).includes('data-act="rsvp"'));
+  e6.end = iso(-1) + 'T23:59';
+  assert(W.ansOf(batal) === 'auto' && !W.answer(batal, 'ya'));
+  assert(W.resolve(['undangan', batal.id]).includes('tidak memilih lagi, jadi dianggap'));
+
+  // Admin Publikasi: laporan unitnya dan unit di bawahnya saja
+  as('publikasi', { publikasi: user('Rofiatul Jannah').id });
+  assert(W.resolve(['laporan', 'r7']).includes('Tidak ada akses') && !W.resolve(['laporan', 'r9']).includes('Tidak ada akses'));
+  as('publikasi', { publikasi: user('Fajar Shodiq').id });
+  assert(W.resolve(['laporan', 'r7']).includes('Tinjau & publikasikan'));
+
+  // Super Admin meloloskan unit pendukung yang diam
+  const r3 = R('r3');
+  assert(!W.waiveConfirm(r3, 'x'), 'hanya Super Admin');
+  as('admin');
+  assert(!W.waiveConfirm(r3, '') && W.waiveConfirm(r3, 'tidak merespons') && r3.status === 'menunggu' && r3.step === 0 && !W.waiveConfirm(r3, 'x'));
+  // konfirmasi gugur bila peran atau kontribusi diubah
+  assert.equal(W.confOf(r3.involved[0], r3).confirmed, true);
+  assert.equal(W.confOf({ ...r3.involved[0], type: 'tuan_rumah' }, r3).confirmed, null);
+  assert.equal(W.confOf({ ...r3.involved[0], contrib: 'dana' }, r3).confirmed, null);
+  assert(!W.confOf({ ...r3.involved[1], contrib: 'dana' }, r3).waived);
+
+  // anti-konflik: approver lain di unit yang sama tetap bisa memutuskan
+  r3.reporter = 'Zainal Abidin';
+  as('approver', { unit: 'C1', approver: user('Zainal Abidin').id });
+  assert.equal(W.actState(r3), 'conflict');
+  S.ctx.approver = user('Mukhlis Anwar').id;
+  assert.equal(W.actState(r3), 'yes');
+  // tidak ada approver lain: naik ke Wilayah
+  user('Mukhlis Anwar').deletedAt = iso(0);
+  W.sweep(); W.sweep();
+  assert(r3.chain[r3.step] === 'W1' && r3.approvals.filter(a => a.decision === 'lewati').length === 1);
+  // Pusat tidak pernah dilewati
+  S.central.forEach(c => { c.deletedAt = iso(0); });
+  W.sweep();
+  assert(R('r5').status === 'menunggu' && R('r5').chain[R('r5').step] === 'P');
+  assert(W.resolve(['laporan', 'r5']) && (as('admin'), W.resolve(['laporan', 'r5']).includes('Tidak ada pejabat Pusat')));
+  // eskalasi memakai batas eskalasi, sekali saja
+  assert.equal(S.notifs.filter(n => n.target === 'admin' && n.text.startsWith('Batas layanan')).length, 1);
+
+  // akses daftar hadir mengikuti pengaturan
+  const r7 = R('r7');
+  as('pelapor', { unit: 'R3' }); assert(!W.canAttend(r7), 'pendukung');
+  as('pelapor', { unit: 'C2' }); assert(W.canAttend(r7), 'pemilik');
+  as('publikasi'); assert(!W.canAttend(r7));
+}
 console.log('OK');

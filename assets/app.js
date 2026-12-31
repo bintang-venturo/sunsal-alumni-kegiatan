@@ -1,7 +1,7 @@
 /* Wireframe klikabel — Sistem Pelaporan Kegiatan Alumni Sunsal */
 (function (g) {
   'use strict';
-  const LS = 'sunsal-wf-v5';
+  const LS = 'sunsal-wf-v6';
   let S;
 
   /* ================= util ================= */
@@ -25,7 +25,7 @@
   }
 
   function load() {
-    try { const raw = localStorage.getItem(LS); if (raw) { const x = JSON.parse(raw); if (x && x.v === 5) { S = x; return; } } } catch (e) { /* abaikan */ }
+    try { const raw = localStorage.getItem(LS); if (raw) { const x = JSON.parse(raw); if (x && x.v === 6) { S = x; return; } } } catch (e) { /* abaikan */ }
     S = g.makeSeed();
   }
   function save() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) { /* abaikan */ } }
@@ -39,7 +39,7 @@
   const INV = { bersama: 'Penyelenggara bersama', pendukung: 'Pendukung', tuan_rumah: 'Tuan rumah', narasumber: 'Narasumber', lain: 'Dukungan lain' };
   const LEVELS = ['Pusat', 'Wilayah', 'Cabang', 'Ranting', 'Rayon'];
   const PROVS = ['Jawa Timur', 'Jawa Barat', 'Jawa Tengah', 'DKI Jakarta', 'Banten', 'DI Yogyakarta', 'Bali', 'Kalimantan Selatan', 'Kalimantan Timur', 'Sulawesi Selatan', 'Sumatera Utara', 'Lampung'];
-  const DEC = { setujui: 'Setujui', revisi: 'Minta revisi', tolak: 'Tolak' };
+  const DEC = { setujui: 'Setujui', revisi: 'Minta revisi', tolak: 'Tolak', lewati: 'Dilewati' };
   // Urutan = tingkat akses, dari paling tinggi (Super Admin) sampai Pengunjung
   const ROLES = {
     admin: 'Super Admin (Admin Pusat)', pusat: 'Ketua Umum / Pejabat Pusat', publikasi: 'Admin Publikasi',
@@ -47,9 +47,9 @@
     teknis: 'Admin Teknis Unit', alumni: 'Alumni', publik: 'Publik / Pengunjung',
   };
   const ROLE_DESC = {
-    admin: 'Menyiapkan seluruh konfigurasi (menu 1–5), lalu memantau rekap, statistik, ekspor, dan audit trail. Tidak otomatis menjadi approver.',
+    admin: 'Menyiapkan seluruh konfigurasi (menu 1–5), lalu memantau rekap, statistik, ekspor, dan audit trail. Meloloskan laporan bila unit pendukung tidak merespons. Tidak otomatis menjadi approver.',
     pusat: 'Approver tingkat Pusat. Menyetujui laporan Pusat dan laporan berjenjang yang sampai ke Pusat. Wajib punya penugasan aktif.',
-    publikasi: 'Menerbitkan laporan yang sudah disetujui final, mengatur ringkasan publik, privasi, dan foto, serta mengarsipkan. Membuat dan mengelola acara, undangan, dan laporan kehadiran untuk unitnya dan unit di bawahnya.',
+    publikasi: 'Untuk unitnya dan unit di bawahnya: menerbitkan laporan yang sudah disetujui final, mengatur ringkasan publik, privasi, dan foto, mengarsipkan, serta mengelola acara, undangan, dan laporan kehadiran.',
     approver: 'Approver tingkat unit. Memproses antrean sesuai tahap dan unitnya: setujui, minta revisi, atau tolak.',
     pelapor: 'Membuat laporan realisasi untuk unitnya, menanggapi revisi, dan mengonfirmasi keterlibatan sebagai unit pendukung.',
     teknis: 'Mencatat alumni yang masuk ke area acara lewat QR, kode, atau manual, untuk acara unitnya dan unit di bawahnya.',
@@ -92,7 +92,7 @@
   function me() {
     const c = S.ctx;
     if (c.role === 'pelapor') { const u = U(c.unit); return { name: holderNames(u.id, 'Pelapor Unit')[0] || 'Belum ada pelapor', title: 'Pelapor · ' + u.name }; }
-    if (c.role === 'approver') { const u = U(c.unit); return { name: holderNames(u.id, 'Approver Unit')[0] || 'Belum ada approver', title: (S.settings.approverTitles[u.level] || 'Approver') + ' ' + u.name.replace(u.level + ' ', '') }; }
+    if (c.role === 'approver') { const u = U(c.unit), h = holders(u.id, 'Approver Unit'); return { name: (h.find(x => x.id === c.approver) || h[0] || {}).name || 'Belum ada approver', title: (S.settings.approverTitles[u.level] || 'Approver') + ' ' + u.name.replace(u.level + ' ', '') }; }
     if (c.role === 'pusat') { const p = person(); return { name: p.name, title: p.type + (centralActive(p) ? '' : ' (' + period(p.start, p.end).toLowerCase() + ')') }; }
     if (c.role === 'admin') return { name: 'Rina Marlina', title: 'Super Admin · Admin Pusat' };
     if (UNIT_ROLE[c.role]) { const x = roleUser(); return { name: x ? x.name : 'Belum ada akun', title: UNIT_ROLE[c.role] + (x ? ' · ' + U(x.unit).name : '') }; }
@@ -100,6 +100,8 @@
     return { name: 'Pengunjung', title: 'Publik' };
   }
   const myTarget = () => (S.ctx.role === 'pelapor' ? 'pelapor:' + S.ctx.unit : S.ctx.role === 'approver' ? 'approver:' + S.ctx.unit : S.ctx.role === 'alumni' ? 'alumni:' + S.ctx.alumni : S.ctx.role);
+  // Notifikasi publikasi ditujukan ke unit penyelenggara, diterima Admin Publikasi unit itu dan unit di atasnya.
+  const forMe = n => (S.ctx.role === 'publikasi' ? n.target.startsWith('publikasi:') && inScope(n.target.slice(10)) : n.target === myTarget());
   const myApproverUnit = () => (S.ctx.role === 'pusat' ? 'P' : S.ctx.role === 'approver' ? S.ctx.unit : null);
   const touch = o => { o.updatedBy = me().name; o.updatedAt = now(); return o; };
   const stamp = o => Object.assign(o, { createdBy: me().name, createdAt: now(), updatedBy: me().name, updatedAt: now(), deletedBy: null, deletedAt: null });
@@ -108,13 +110,21 @@
   const chainOf = id => { const a = []; let u = id; while (u) { a.push(u); u = U(u).parent; } return a; };
   const curUnit = r => (r.status === 'menunggu' ? r.chain[r.step] : null);
 
+  // ponytail: orang dicocokkan lewat nama karena data contoh tidak punya ID orang. Pakai ID akun di implementasi.
+  const isReporter = (r, name) => r.reporter === name || (r.versions || []).some(v => v.by === name);
+  const conflicted = (r, name) => S.settings.antiConflict && isReporter(r, name);
+  // Yang boleh memutuskan laporan ini di sebuah unit hari ini.
+  const deciders = (r, unit) => (unit === 'P' ? S.central.filter(centralActive) : holders(unit, 'Approver Unit')).filter(x => !conflicted(r, x.name));
+  const skipWhy = (r, unit) => (unit === 'P' || deciders(r, unit).length ? '' : holders(unit, 'Approver Unit').length ? 'Satu-satunya approver adalah pelapor laporan ini.' : 'Belum ada approver yang berlaku.');
+  const nextStep = (r, i) => { while (skipWhy(r, r.chain[i])) i++; return i; };
+
   function actState(r) {
     if (r.status !== 'menunggu' || r.deletedAt) return null;
     const c = S.ctx, cu = curUnit(r);
     if (c.role === 'approver' && cu === c.unit && cu !== 'P') { if (!holders(cu, 'Approver Unit').length) return null; }
     else if (c.role === 'pusat' && cu === 'P') { if (!centralActive(person())) return 'inactive'; }
     else return null;
-    if (S.settings.antiConflict && r.reporter === me().name) return 'conflict';
+    if (conflicted(r, me().name)) return 'conflict';
     return 'yes';
   }
 
@@ -126,11 +136,21 @@
       case 'approver': return r.status !== 'draft' && !!r.chain && r.chain.includes(c.unit);
       case 'pusat': return r.status !== 'draft' && !!r.chain && r.chain.includes('P');
       case 'admin': return true;
-      case 'publikasi': return APPROVED.includes(r.status);
+      case 'publikasi': return APPROVED.includes(r.status) && inScope(r.orgUnit);
       default: return false;
     }
   }
 
+  // Siapa yang boleh membuka daftar hadir mengikuti Pengaturan. Admin Publikasi tidak pernah.
+  function canAttend(r) {
+    const c = S.ctx, who = c.role === 'admin' ? 'Admin Pusat' : c.role === 'approver' || c.role === 'pusat' ? 'Approver di jalur' : c.role === 'pelapor' ? (r.orgUnit === c.unit ? 'Pelapor unit' : 'Unit pendukung') : '';
+    return S.settings.attendanceAccess.includes(who);
+  }
+
+  function auditSys(r, action, detail) {
+    r.updatedBy = 'Sistem'; r.updatedAt = now();
+    S.audit.unshift({ id: uid(), report: r.id, actor: 'Sistem', role: 'Sistem', action, detail, at: now(), ip: '–' });
+  }
   function audit(r, action, detail) {
     if (r) touch(r);
     S.audit.unshift({ id: uid(), report: r ? r.id : null, actor: me().name, role: ROLES[S.ctx.role], action, detail: detail || '', at: now(), ip: '10.0.0.' + (10 + Math.floor(Math.random() * 80)) });
@@ -139,13 +159,57 @@
   function notifyApprover(r) {
     const cu = r.chain[r.step];
     notify(cu === 'P' ? 'pusat' : 'approver:' + cu, 'Laporan baru menunggu persetujuan Anda: ' + r.title, '#/laporan/' + r.id);
+    if (cu === 'P' && !deciders(r, 'P').length) notify('admin', 'Tidak ada pejabat Pusat yang bisa memutuskan "' + r.title + '". Tunjuk pejabat lain di menu 4.', '#/laporan/' + r.id);
   }
-  function startApproval(r) { r.status = 'menunggu'; r.waitingSince = now(); notifyApprover(r); }
+  // Tingkat tanpa approver yang bisa memutuskan dilewati ke tingkat atasnya. Pusat tidak pernah dilewati.
+  function enterStep(r) {
+    let why;
+    while ((why = skipWhy(r, r.chain[r.step]))) {
+      const u = r.chain[r.step];
+      r.approvals.push({ seq: r.step, unit: u, user: 'Sistem', role: 'otomatis', decision: 'lewati', notes: why, at: now() });
+      r.step += 1;
+      auditSys(r, 'Lewati tingkat', U(u).name + ': ' + why + ' Diteruskan ke ' + unitLabel(r.chain[r.step]) + '.');
+      notify('pelapor:' + r.orgUnit, '"' + r.title + '" melewati ' + U(u).name + ' dan naik ke ' + unitLabel(r.chain[r.step]) + '. ' + why, '#/laporan/' + r.id);
+    }
+    r.waitingSince = now(); r.escalated = false; notifyApprover(r);
+  }
+  function startApproval(r) { r.status = 'menunggu'; enterStep(r); }
+  // Dijalankan setiap render: approver bisa habis masa berlakunya saat laporan sudah menunggu, dan batas eskalasi bisa terlewati.
+  function sweep() {
+    REP().filter(r => r.status === 'menunggu').forEach(r => {
+      if (skipWhy(r, curUnit(r))) enterStep(r);
+      if (!r.escalated && hoursSince(r.waitingSince) > S.settings.slaHours) {
+        r.escalated = true;
+        notify('admin', 'Batas layanan terlewati: "' + r.title + '" menunggu di ' + unitLabel(curUnit(r)) + ' lebih dari ' + S.settings.slaHours + ' jam.', '#/laporan/' + r.id);
+      }
+    });
+  }
+
+  // Unit pendukung beres bila sudah konfirmasi atau diloloskan Super Admin.
+  const invOk = i => i.confirmed === true || !!i.waived;
+  // Konfirmasi hanya berlaku untuk peran & kontribusi yang dikonfirmasi. Bila diubah, unit harus konfirmasi ulang.
+  function confOf(i, r) {
+    const o = r && (r.involved || []).find(x => x.unit === i.unit);
+    if (!o || o.type !== i.type || (o.contrib || '').trim() !== (i.contrib || '').trim() || !invOk(o)) return { confirmed: null, note: '' };
+    return { confirmed: o.confirmed, waived: o.waived, note: o.note, confirmedAt: o.confirmedAt, confirmedBy: o.confirmedBy };
+  }
+  function waiveConfirm(r, why) {
+    if (S.ctx.role !== 'admin' || r.status !== 'konfirmasi' || r.deletedAt || !why) return false;
+    const left = r.involved.filter(i => !invOk(i)), names = left.map(i => U(i.unit).name).join(', ');
+    left.forEach(i => {
+      i.waived = { by: me().name, at: now(), note: why };
+      notify('pelapor:' + i.unit, 'Super Admin meloloskan "' + r.title + '" tanpa konfirmasi unit Anda.', '#/laporan/' + r.id);
+    });
+    audit(r, 'Loloskan tanpa konfirmasi', names + ': ' + why);
+    notify('pelapor:' + r.orgUnit, 'Super Admin meloloskan "' + r.title + '" tanpa konfirmasi ' + names + '.', '#/laporan/' + r.id);
+    startApproval(r);
+    return true;
+  }
 
   function routeAfterConfirmations(r) {
-    const pending = r.involved.filter(i => i.confirmed !== true);
+    const pending = r.involved.filter(i => !invOk(i));
     if (pending.length) {
-      r.status = 'konfirmasi';
+      r.status = 'konfirmasi'; r.waitingSince = now();
       pending.forEach(i => {
         i.confirmed = null;
         notify('pelapor:' + i.unit, U(r.orgUnit).name + ' mencatat unit Anda sebagai ' + INV[i.type].toLowerCase() + ' pada "' + r.title + '". Mohon konfirmasi.', '#/konfirmasi');
@@ -156,9 +220,9 @@
   function submit(r) {
     r.chain = chainOf(r.orgUnit); r.step = 0; r.submittedAt = now();
     r.version = 1; r.versions = [{ v: 1, by: me().name, summary: 'Pengiriman awal', at: now() }];
-    routeAfterConfirmations(r);
+    audit(r, 'Kirim laporan', 'v1');
     notify('pelapor:' + r.orgUnit, 'Laporan "' + r.title + '" berhasil dikirim.', '#/laporan/' + r.id);
-    audit(r, 'Kirim laporan', 'v1 · status: ' + STATUS[r.status]);
+    routeAfterConfirmations(r);
   }
 
   function resubmit(r, summary) {
@@ -166,8 +230,8 @@
     r.versions.unshift({ v: r.version, by: me().name, summary, at: now() });
     r.step = r.revisionMode === 'restart' ? 0 : r.revisionStep || 0;
     r.revisionNotes = ''; r.revisionBy = '';
+    audit(r, 'Kirim ulang revisi', 'v' + r.version + ': ' + summary + ' · lanjut di ' + (r.involved.some(i => !invOk(i)) ? 'konfirmasi pendukung' : unitLabel(r.chain[r.step])));
     routeAfterConfirmations(r);
-    audit(r, 'Kirim ulang revisi', 'v' + r.version + ': ' + summary + ' · lanjut di ' + (r.status === 'konfirmasi' ? 'konfirmasi pendukung' : unitLabel(r.chain[r.step])));
   }
 
   function confirmInvolvement(r, unit, ok, note) {
@@ -179,7 +243,7 @@
       r.revisionBy = U(unit).name + ' (unit pendukung)';
       r.revisionNotes = U(unit).name + ' menyatakan data keterlibatannya tidak sesuai: ' + (note || '-');
       notify('pelapor:' + r.orgUnit, 'Perlu revisi: ' + U(unit).name + ' menolak tercatat pada "' + r.title + '".', '#/laporan/' + r.id);
-    } else if (r.involved.every(x => x.confirmed === true)) {
+    } else if (r.involved.every(invOk)) {
       startApproval(r);
       notify('pelapor:' + r.orgUnit, 'Semua unit pendukung telah mengonfirmasi. "' + r.title + '" masuk antrean persetujuan.', '#/laporan/' + r.id);
     }
@@ -191,7 +255,7 @@
     audit(r, 'Keputusan: ' + DEC[d], notes + (d === 'revisi' ? ' · mode: ' + (mode === 'restart' ? 'ulang dari tingkat pertama' : 'kembali ke approver ini') : ''));
     if (d === 'setujui') {
       if (r.step < r.chain.length - 1) {
-        r.step += 1; r.waitingSince = now(); notifyApprover(r);
+        r.step += 1; enterStep(r);
         notify('pelapor:' + r.orgUnit, '"' + r.title + '" disetujui ' + me().title + ', diteruskan ke ' + unitLabel(r.chain[r.step]) + '.', '#/laporan/' + r.id);
       } else finalize(r);
     } else if (d === 'revisi') {
@@ -210,7 +274,7 @@
     if (S.settings.publishDefault === 'permintaan' && !r.pub.request) { r.status = 'disetujui'; return; }
     if (S.settings.publishMode === 'otomatis') { publish(r, true); return; }
     r.status = 'siap';
-    notify('publikasi', 'Laporan siap dipublikasikan: ' + r.title, '#/laporan/' + r.id);
+    notify('publikasi:' + r.orgUnit, 'Laporan siap dipublikasikan: ' + r.title, '#/laporan/' + r.id);
   }
 
   function publish(r, auto) {
@@ -228,7 +292,7 @@
       reporter: me().name, duplicatedFrom: r.no,
     });
     stamp(c);
-    c.involved.forEach(i => { i.confirmed = null; i.note = ''; });
+    c.involved.forEach(i => { i.confirmed = null; i.waived = null; i.note = ''; });
     S.reports.unshift(c);
     audit(c, 'Duplikasi dari laporan ditolak', r.no);
     return c;
@@ -260,13 +324,13 @@
 
   function position(r) {
     if (r.status === 'menunggu') return 'Di ' + unitLabel(curUnit(r));
-    if (r.status === 'konfirmasi') return 'Menunggu ' + r.involved.filter(i => i.confirmed !== true).length + ' unit pendukung';
+    if (r.status === 'konfirmasi') return 'Menunggu ' + r.involved.filter(i => !invOk(i)).length + ' unit pendukung';
     if (r.status === 'revisi') return 'Di pelapor';
     if (r.status === 'siap') return 'Di Admin Publikasi';
     return '–';
   }
   function waitCell(r) {
-    if (r.status !== 'menunggu') return '–';
+    if (!['menunggu', 'konfirmasi'].includes(r.status)) return '–';
     const over = hoursSince(r.waitingSince) > S.settings.reminderHours;
     return (over ? '<b class="warn-txt">⚠ ' : '<span>') + dur(r.waitingSince) + (over ? '</b>' : '</span>');
   }
@@ -301,7 +365,7 @@
     const max = Math.max(1, ...pairs.map(p => p[1]));
     return '<div class="bars">' + pairs.map(([k, v]) => '<div class="bar-row"><span>' + esc(k) + '</span><div class="bar"><i style="width:' + (v / max * 100) + '%"></i></div><b>' + v + '</b></div>').join('') + '</div>';
   }
-  const confirmTag = i => (i.confirmed === true ? '<span class="tag ok">✓ Dikonfirmasi</span>' : i.confirmed === false ? '<span class="tag no">✕ Ditolak</span>' : '<span class="tag wait">◷ Belum dikonfirmasi</span>');
+  const confirmTag = i => (i.waived ? '<span class="tag">Tanpa konfirmasi · diloloskan Super Admin</span>' : i.confirmed === true ? '<span class="tag ok">✓ Dikonfirmasi</span>' : i.confirmed === false ? '<span class="tag no">✕ Ditolak</span>' : '<span class="tag wait">◷ Belum dikonfirmasi</span>');
   function locText(r, pub) {
     if (r.locType === 'daring') return 'Daring' + (r.link && !pub ? ' · ' + esc(r.link) : '');
     const parts = pub && r.pub.hideAddress ? [r.city, r.prov] : [r.locName, r.address, r.city, r.prov];
@@ -427,12 +491,12 @@
     const c = S.ctx;
     if (key === 'konfirmasi') return pendingConfirm(c.unit).length;
     if (key === 'dashboard' && (c.role === 'approver' || c.role === 'pusat')) return queueFor().length;
-    if (key === 'dashboard' && c.role === 'publikasi') return REP().filter(r => r.status === 'siap').length;
+    if (key === 'dashboard' && c.role === 'publikasi') return pubRows('siap').length;
     if (key === 'undangan') return myInvites().filter(i => !i.ans && canAnswer(i)).length;
     if (key === 'notifikasi') return myNotifs().filter(n => !n.read).length;
     return 0;
   }
-  const myNotifsAll = () => S.notifs.filter(n => n.target === myTarget());
+  const myNotifsAll = () => S.notifs.filter(forMe);
   const myNotifs = () => myNotifsAll().filter(n => !n.deletedAt);
 
   function wfbar() {
@@ -442,6 +506,7 @@
       const list = UNITS().filter(u => (c.role === 'pelapor' || u.id !== 'P') && (u.status === 'Aktif' || u.id === c.unit));
       extra = '<label>Unit <select data-ctx="unit">' + opt(list.map(u => [u.id, u.level + ' · ' + u.name]), c.unit) + '</select></label>';
     }
+    if (c.role === 'approver' && holders(c.unit, 'Approver Unit').length > 1) extra += '<label>Sebagai <select data-ctx="approver">' + opt(holders(c.unit, 'Approver Unit').map(x => [x.id, x.name]), c.approver) + '</select></label>';
     if (c.role === 'pusat') extra = '<label>Sebagai <select data-ctx="person">' + opt(S.central.filter(p => !p.deletedAt).map(p => [p.id, p.name + ' — ' + p.type + (centralActive(p) ? '' : ' (' + period(p.start, p.end).toLowerCase() + ')')]), c.person) + '</select></label>';
     if (UNIT_ROLE[c.role]) extra = '<label>Sebagai <select data-ctx="' + c.role + '">' + opt(roleUsers(c.role).map(x => [x.id, x.name + ' — ' + U(x.unit).name]), c[c.role]) + '</select></label>';
     if (c.role === 'alumni') extra = '<label>Sebagai <select data-ctx="alumni">' + opt(S.alumni.map(a => [a.id, a.name + ' — ' + (a.verif === 'disetujui' ? a.year : a.verif)]), c.alumni) + '</select></label>';
@@ -512,6 +577,7 @@
   const notFound = () => '<div class="blocked"><h2>Halaman tidak ditemukan</h2><p><a href="#/">Kembali ke beranda</a></p></div>';
 
   function render() {
+    sweep();
     const route = parse();
     const page = resolve(route);
     document.body.classList.toggle('no-notes', !S.ui.notes);
@@ -562,7 +628,7 @@
     const hist = REP().filter(r => r.involved.some(i => i.unit === u && i.confirmed != null));
     const inv = r => r.involved.find(x => x.unit === u);
     return pageHead('Konfirmasi Keterlibatan', 'Kegiatan unit lain yang mencatat ' + esc(U(u).name) + ' sebagai pihak terlibat') +
-      note('Unit pendukung tidak membuat laporan duplikat. Laporan utama baru masuk antrean persetujuan setelah <b>semua</b> unit pendukung mengonfirmasi. Jika ditolak, laporan kembali ke pelapor untuk direvisi.') +
+      note('Unit pendukung tidak membuat laporan duplikat. Laporan utama baru masuk antrean persetujuan setelah <b>semua</b> unit pendukung mengonfirmasi. Jika ditolak, laporan kembali ke pelapor untuk direvisi. Jika tidak merespons, Super Admin bisa meloloskannya.') +
       '<h3 class="sec-t">Menunggu jawaban (' + pend.length + ')</h3>' +
       (pend.length ? pend.map(r => {
         const i = inv(r);
@@ -609,7 +675,7 @@
     r.pc = {}; Object.keys(d.pc).forEach(k => { if (Number(d.pc[k])) r.pc[k] = Number(d.pc[k]); });
     r.breakdown = d.breakdown.filter(b => b.prov || b.city).map(b => ({ prov: b.prov, city: b.city, count: Number(b.count) || 0 }));
     r.pic = Object.assign({}, d.pic); r.photos = JSON.parse(JSON.stringify(d.photos));
-    r.involved = d.involved.filter(i => i.unit).map(i => ({ unit: i.unit, type: i.type, contrib: i.contrib, pic: i.pic, confirmed: i.confirmed === true ? true : null, note: '' }));
+    r.involved = d.involved.filter(i => i.unit).map(i => ({ unit: i.unit, type: i.type, contrib: i.contrib, pic: i.pic, ...confOf(i, r) }));
     r.pub = Object.assign(r.pub || {}, { request: S.settings.publishDefault === 'semua' ? true : !!d.pubRequest, summary: d.pubSummary, hideBreakdown: d.hideBreakdown, hideAddress: d.hideAddress });
   }
 
@@ -660,12 +726,12 @@
         '<div class="sub-h"><h4>Penyelenggara bersama / pendukung</h4><button class="btn sm" data-act="inv-add">+ Tambah unit</button></div>' +
         (d.involved.length ? d.involved.map((i, ix) => '<div class="rowcard"><div class="fgrid">' +
           fld('Unit / daerah', sel('involved.' + ix + '.unit', i.unit, [['', '— Pilih unit —'], ...UNITS().filter(x => x.id !== S.ctx.unit && (x.status === 'Aktif' || x.id === i.unit)).map(x => [x.id, x.level + ' · ' + x.name])], true), { req: 1 }) +
-          fld('Jenis keterlibatan', sel('involved.' + ix + '.type', i.type, Object.entries(INV))) +
+          fld('Jenis keterlibatan', sel('involved.' + ix + '.type', i.type, Object.entries(INV), true)) +
           fld('Deskripsi kontribusi', inp('involved.' + ix + '.contrib', i.contrib, 'text', 'placeholder="tempat, peserta, konsumsi, dana, perlengkapan, tenaga…"'), { cls: 'span2' }) +
           fld('PIC unit (opsional)', inp('involved.' + ix + '.pic', i.pic)) +
-          '<div class="rc-foot">' + (i.unit ? confirmTag(i) : '') + '<button class="btn sm ghost" data-act="inv-del" data-i="' + ix + '">Hapus</button></div></div></div>').join('')
+          '<div class="rc-foot">' + (i.unit ? confirmTag(confOf(i, f.id && RP(f.id))) : '') + '<button class="btn sm ghost" data-act="inv-del" data-i="' + ix + '">Hapus</button></div></div></div>').join('')
           : empty('Belum ada unit pendukung. Lewati jika kegiatan diselenggarakan sendiri.')) +
-        note('Setelah laporan dikirim, setiap unit di atas menerima permintaan konfirmasi. Laporan <b>menunggu</b> sampai semua unit mengonfirmasi, baru masuk jalur persetujuan.');
+        note('Setelah laporan dikirim, setiap unit di atas menerima permintaan konfirmasi. Laporan <b>menunggu</b> sampai semua unit mengonfirmasi, baru masuk jalur persetujuan. Mengubah peran atau kontribusi unit yang sudah konfirmasi berarti unit itu harus konfirmasi ulang.');
     },
 
     (f, d) => {
@@ -706,10 +772,11 @@
       const errs = validate(d, f), r = f.id && RP(f.id), isRev = r && r.status === 'revisi';
       const sims = similar(d, f.id, S.ctx.unit);
       const chain = chainOf(S.ctx.unit);
-      const pend = d.involved.filter(i => i.unit && i.confirmed !== true);
+      const pend = d.involved.filter(i => i.unit && !invOk(confOf(i, r)));
+      const who = r || { reporter: me().name };
       let out = '';
       out += '<div class="review-grid"><section class="rv"><h4>Ringkasan</h4><dl class="kv"><dt>Judul</dt><dd>' + esc(d.title || '–') + '</dd><dt>Tanggal</dt><dd>' + fd(d.date) + '</dd><dt>Kategori</dt><dd>' + esc(CAT(d.cat)) + '</dd><dt>Cakupan</dt><dd>' + SCOPE[d.scope] + '</dd><dt>Peserta</dt><dd>' + (d.total || 0) + ' orang</dd><dt>Foto</dt><dd>' + d.photos.length + '</dd><dt>Unit pendukung</dt><dd>' + (d.involved.filter(i => i.unit).map(i => esc(U(i.unit).name)).join(', ') || '–') + '</dd></dl></section>';
-      out += '<section class="rv"><h4>Alur setelah dikirim</h4><ol class="flow">' + (pend.length ? '<li>Konfirmasi ' + pend.length + ' unit pendukung</li>' : '') + chain.map(c => '<li>' + esc(c === 'P' ? 'Pusat — Ketua Umum / Pejabat Ditunjuk' : (S.settings.approverTitles[U(c).level] || '') + ' · ' + U(c).name) + '</li>').join('') + '<li>' + (S.settings.publishMode === 'otomatis' ? 'Publikasi otomatis' : 'Admin Publikasi menerbitkan') + '</li></ol>' +
+      out += '<section class="rv"><h4>Alur setelah dikirim</h4><ol class="flow">' + (pend.length ? '<li>Konfirmasi ' + pend.length + ' unit pendukung</li>' : '') + chain.map(c => '<li>' + esc(c === 'P' ? 'Pusat — Ketua Umum / Pejabat Ditunjuk' : (S.settings.approverTitles[U(c).level] || '') + ' · ' + U(c).name) + (skipWhy(who, c) ? ' <span class="tag wait">Dilewati</span><br><small>' + skipWhy(who, c) + '</small>' : '') + '</li>').join('') + '<li>' + (S.settings.publishMode === 'otomatis' ? 'Publikasi otomatis' : 'Admin Publikasi menerbitkan') + '</li></ol>' +
         (isRev ? '<p class="hint">Setelah dikirim ulang: <b>' + (r.revisionMode === 'restart' ? 'pemeriksaan diulang dari tingkat pertama' : 'kembali ke ' + esc(unitLabel(r.chain[r.revisionStep]))) + '</b>, sesuai pilihan approver.</p>' : '') + '</section></div>';
       out += '<fieldset class="fs"><legend>Publikasi</legend>' +
         (S.settings.publishDefault === 'permintaan' ? chk('pubRequest', d.pubRequest, 'Ajukan publikasi ke halaman publik setelah disetujui') : '<p class="hint">Sesuai pengaturan Admin Pusat, semua laporan yang disetujui final otomatis diajukan untuk publikasi.</p>') +
@@ -750,8 +817,8 @@
     if (!r.chain) return '';
     const items = [];
     if (r.involved.length) {
-      const allOk = r.involved.every(i => i.confirmed === true);
-      items.push('<li class="t-' + (r.status === 'konfirmasi' ? 'now' : allOk ? 'done' : 'todo') + '"><span class="dot">' + (allOk ? '✓' : '◷') + '</span><b>Konfirmasi pendukung</b><small>' + r.involved.filter(i => i.confirmed === true).length + '/' + r.involved.length + ' unit</small></li>');
+      const allOk = r.involved.every(invOk);
+      items.push('<li class="t-' + (r.status === 'konfirmasi' ? 'now' : allOk ? 'done' : 'todo') + '"><span class="dot">' + (allOk ? '✓' : '◷') + '</span><b>Konfirmasi pendukung</b><small>' + r.involved.filter(invOk).length + '/' + r.involved.length + ' unit</small></li>');
     }
     r.chain.forEach((u, i) => {
       const ap = r.approvals.filter(a => a.seq === i).slice(-1)[0];
@@ -761,8 +828,10 @@
       else if (r.status === 'revisi') st = i < r.revisionStep ? 'done' : i === r.revisionStep && ap && ap.decision === 'revisi' ? 'rev' : 'todo';
       else if (r.status === 'ditolak') st = i < r.step ? 'done' : i === r.step ? 'rej' : 'todo';
       else if (r.status === 'konfirmasi') st = i < r.step ? 'done' : 'todo';
-      const small = st === 'done' && ap ? esc(ap.user) + ' · ' + fd(ap.at) : st === 'now' ? 'Menunggu ' + dur(r.waitingSince) : st === 'rev' ? 'Minta revisi' : st === 'rej' ? 'Ditolak' : 'Belum';
-      items.push('<li class="t-' + st + '"><span class="dot">' + (st === 'done' ? '✓' : st === 'rej' ? '✕' : st === 'rev' ? '!' : i + 1) + '</span><b>' + esc(u === 'P' ? 'Pusat' : U(u).name) + '</b><small>' + small + '</small></li>');
+      const skip = st === 'done' && ap && ap.decision === 'lewati';
+      if (skip) st = 'todo';
+      const small = skip ? 'Dilewati: ' + esc(ap.notes) : st === 'done' && ap ? esc(ap.user) + ' · ' + fd(ap.at) : st === 'now' ? 'Menunggu ' + dur(r.waitingSince) : st === 'rev' ? 'Minta revisi' : st === 'rej' ? 'Ditolak' : 'Belum';
+      items.push('<li class="t-' + st + '"><span class="dot">' + (st === 'done' ? '✓' : st === 'rej' ? '✕' : st === 'rev' ? '!' : skip ? '–' : i + 1) + '</span><b>' + esc(u === 'P' ? 'Pusat' : U(u).name) + '</b><small>' + small + '</small></li>');
     });
     items.push('<li class="t-' + (r.status === 'publik' ? 'done' : r.status === 'siap' ? 'now' : 'todo') + '"><span class="dot">' + (r.status === 'publik' ? '✓' : '◎') + '</span><b>Publikasi</b><small>' + (r.status === 'publik' ? fd(r.publishedAt) : r.status === 'siap' ? 'Siap terbit' : '–') + '</small></li>');
     return '<ol class="track">' + items.join('') + '</ol>';
@@ -789,6 +858,7 @@
       if ((role === 'publikasi' || role === 'admin') && r.status === 'publik') b.push('<button class="btn" data-act="archive" data-id="' + id + '">Arsipkan</button>');
       if ((role === 'publikasi' || role === 'admin') && r.status === 'arsip') b.push('<button class="btn" data-act="restore" data-id="' + id + '">Pulihkan dari arsip</button>');
       if (r.status === 'publik') b.push('<a class="btn" href="#/publik/' + id + '">Lihat di publik ↗</a>');
+      if (role === 'admin' && r.status === 'konfirmasi') b.push('<button class="btn primary" data-act="waive" data-id="' + id + '">Loloskan tanpa konfirmasi</button>');
       if (role === 'admin') b.push('<button class="btn" data-act="export" data-t="PDF laporan">Ekspor PDF</button>');
       if ((own && r.status === 'draft') || role === 'admin') b.push('<button class="btn ghost" data-act="sdel" data-ent="reports" data-id="' + id + '">Hapus</button>');
     }
@@ -797,10 +867,11 @@
     if (r.deletedAt) ban.push(alertBox('<b>🗑 Laporan ini sudah dihapus (soft delete)</b> oleh ' + esc(r.deletedBy) + ' pada ' + fdt(r.deletedAt) + (r.deleteNote ? '. Alasan: ' + esc(r.deleteNote) : '') + '. Laporan tidak ikut proses apa pun sampai dipulihkan.', 'dark'));
     if (a === 'conflict') ban.push(alertBox('<b>Anda adalah pelapor laporan ini.</b> Kebijakan anti-konflik kepentingan aktif, jadi keputusan harus diambil approver lain pada tingkat yang sama.', 'warn'));
     if (a === 'inactive') ban.push(alertBox('<b>Penugasan Anda sebagai pejabat Pusat ' + centralWhy(person()) + '</b>. Tugas persetujuan dialihkan ke pejabat yang masih aktif.', 'warn'));
+    if (r.status === 'menunggu' && !r.deletedAt && curUnit(r) === 'P' && !deciders(r, 'P').length) ban.push(alertBox('<b>Tidak ada pejabat Pusat yang bisa memutuskan laporan ini.</b> Tingkat Pusat tidak bisa dilewati, jadi laporan menunggu Super Admin menunjuk pejabat lain di menu 4.', 'warn'));
     const myU = myApproverUnit();
     if (myU && r.status === 'menunggu' && !a && r.chain.includes(myU)) {
       const idx = r.chain.indexOf(myU);
-      ban.push(alertBox(idx > r.step ? 'Laporan belum sampai ke tingkat Anda. Saat ini di <b>' + esc(unitLabel(curUnit(r))) + '</b>.' : 'Tingkat Anda sudah memproses laporan ini. Saat ini di <b>' + esc(unitLabel(curUnit(r))) + '</b>.'));
+      ban.push(alertBox(idx > r.step ? 'Laporan belum sampai ke tingkat Anda. Saat ini di <b>' + esc(unitLabel(curUnit(r))) + '</b>.' : (r.approvals.some(x => x.unit === myU && x.decision !== 'lewati') ? 'Tingkat Anda sudah memproses laporan ini.' : 'Tingkat Anda dilewati.') + ' Saat ini di <b>' + esc(unitLabel(curUnit(r))) + '</b>.'));
     }
     if (r.status === 'revisi') ban.push(alertBox('<b>Perlu revisi</b> — dari ' + esc(r.revisionBy) + '<p>' + esc(r.revisionNotes) + '</p><small>Setelah diperbaiki: ' + (r.revisionMode === 'restart' ? 'pemeriksaan diulang dari tingkat pertama.' : 'kembali ke ' + esc(unitLabel(r.chain[r.revisionStep])) + '.') + '</small>'));
     if (r.status === 'ditolak') ban.push(alertBox('<b>Ditolak</b><p>' + esc(r.rejectReason) + '</p>' + (own ? '<small>Laporan yang ditolak bersifat final. Isinya bisa diduplikasi menjadi draft baru.</small>' : ''), 'dark'));
@@ -830,7 +901,7 @@
     note('Satu kegiatan memiliki satu penyelenggara utama. Unit pendukung bisa melihat dan mengonfirmasi, tetapi tidak membuat laporan duplikat.');
 
   const tabPeserta = r => '<div class="grid2"><div><h4>Total: ' + r.total + ' orang</h4>' + bars(Object.entries(r.pc)) + '</div><div><h4>PIC kegiatan <span class="tag">🔒 internal</span></h4><dl class="kv"><dt>Nama</dt><dd>' + esc(r.pic.name || '–') + '</dd><dt>Jabatan</dt><dd>' + esc(r.pic.pos || '–') + '</dd><dt>Kontak</dt><dd>' + esc(r.pic.contact || '–') + '</dd></dl>' +
-    '<h4>Daftar hadir <span class="tag">🔒 akses terbatas</span></h4>' + (r.attendance ? '<p>📄 daftar-hadir.pdf</p>' : '<p class="muted">Tidak dilampirkan.</p>') + '</div></div>' +
+    '<h4>Daftar hadir <span class="tag">🔒 akses terbatas</span></h4>' + (r.attendance ? (canAttend(r) ? '<p>📄 daftar-hadir.pdf</p>' : '<p class="muted">Dilampirkan, tetapi Anda tidak punya akses.</p>') : '<p class="muted">Tidak dilampirkan.</p>') + '</div></div>' +
     '<h4>Rincian asal peserta</h4>' + table(['Provinsi', 'Kab/Kota', 'Jumlah'], r.breakdown.map(b => [esc(b.prov), esc(b.city || '–'), b.count]));
 
   function tabDok(r) {
@@ -843,7 +914,7 @@
   function tabRiwayat(r) {
     const ev = [];
     if (r.submittedAt) ev.push({ at: r.submittedAt, t: 'Dikirim', d: 'oleh ' + r.reporter });
-    r.involved.forEach(i => { if (i.confirmed != null && i.confirmedAt) ev.push({ at: i.confirmedAt, t: (i.confirmed ? 'Dikonfirmasi ' : 'Ditolak ') + U(i.unit).name, d: i.note }); });
+    r.involved.forEach(i => { if (i.confirmed != null && i.confirmedAt) ev.push({ at: i.confirmedAt, t: (i.confirmed ? 'Dikonfirmasi ' : 'Ditolak ') + U(i.unit).name, d: i.note }); if (i.waived) ev.push({ at: i.waived.at, t: 'Diloloskan tanpa konfirmasi ' + U(i.unit).name, d: i.waived.by + ': ' + i.waived.note }); });
     r.approvals.forEach(a => ev.push({ at: a.at, t: DEC[a.decision] + ' — ' + unitLabel(a.unit), d: a.user + ' (' + a.role + '): ' + a.notes, k: a.decision }));
     r.versions.forEach(v => { if (v.v > 1) ev.push({ at: v.at, t: 'Dikirim ulang v' + v.v, d: v.summary }); });
     if (r.publishedAt) ev.push({ at: r.publishedAt, t: 'Dipublikasikan', d: '' });
@@ -876,7 +947,7 @@
     if (f.to) list = list.filter(r => r.date <= f.to);
     const over = all.filter(r => hoursSince(r.waitingSince) > S.settings.reminderHours);
     const coming = REP().filter(r => r.status === 'menunggu' && r.chain.indexOf(u) > r.step);
-    const decided = REP().reduce((n, r) => n + r.approvals.filter(a => a.unit === u).length, 0);
+    const decided = REP().reduce((n, r) => n + r.approvals.filter(a => a.unit === u && a.decision !== 'lewati').length, 0);
     return pageHead('Antrean Persetujuan', isP ? 'Pusat · ' + esc(p.name) + ' (' + p.type + ')' : esc(me().title)) +
       (isP && !centralActive(p) ? alertBox('<b>Penugasan Anda tidak aktif</b> (' + esc(p.basis) + ', ' + centralWhy(p) + '). Sistem tidak mengirim tugas persetujuan kepada Anda. Laporan Pusat diarahkan ke pejabat yang masih aktif.', 'warn') : '') +
       '<div class="stats">' + stat('Perlu tindakan', all.length, all.length ? 'hl' : '') + stat('Lewat ' + S.settings.reminderHours + ' jam', over.length, over.length ? 'hl' : '') + stat('Sedang menuju unit Anda', coming.length) + stat('Sudah diputuskan', decided) + '</div>' +
@@ -914,13 +985,16 @@
     const R = REP().filter(r => r.status !== 'draft');
     const cnt = s => R.filter(r => s.includes(r.status)).length;
     const waiting = R.filter(r => r.status === 'menunggu').sort((a, b) => a.waitingSince.localeCompare(b.waitingSince));
+    const late = waiting.filter(r => hoursSince(r.waitingSince) > S.settings.slaHours).length;
+    const conf = R.filter(r => r.status === 'konfirmasi').sort((a, b) => a.waitingSince.localeCompare(b.waitingSince));
     const group = fn => { const m = {}; R.forEach(r => { const k = fn(r); m[k] = (m[k] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
     return pageHead('Dashboard Admin Pusat', 'Rekap seluruh tingkatan organisasi', '<button class="btn" data-act="export" data-t="Excel rekap">Ekspor Excel</button><button class="btn" data-act="export" data-t="PDF rekap">Ekspor PDF</button>') +
-      '<div class="stats">' + stat('Total laporan', R.length) + stat('Dalam proses', cnt(['konfirmasi', 'menunggu'])) + stat('Perlu revisi', cnt(['revisi'])) + stat('Dipublikasikan', cnt(['publik'])) + stat('Lewat batas layanan', waiting.filter(r => hoursSince(r.waitingSince) > S.settings.reminderHours).length, 'hl') + '</div>' +
+      '<div class="stats">' + stat('Total laporan', R.length) + stat('Dalam proses', cnt(['konfirmasi', 'menunggu'])) + stat('Perlu revisi', cnt(['revisi'])) + stat('Dipublikasikan', cnt(['publik'])) + stat('Lewat batas layanan (' + S.settings.slaHours + ' jam)', late, late ? 'hl' : '') + '</div>' +
       '<div class="grid2"><section class="card"><h3>Per kategori</h3>' + bars(group(r => CAT(r.cat))) + '</section><section class="card"><h3>Per tingkat penyelenggara</h3>' + bars(LEVELS.map(l => [l, R.filter(r => U(r.orgUnit).level === l).length])) + '</section>' +
       '<section class="card"><h3>Per tahun</h3>' + bars(group(r => r.date.slice(0, 4))) + '</section><section class="card"><h3>Per kabupaten/kota</h3>' + bars(group(r => r.city || '–')) + '</section></div>' +
       '<section class="card"><h3>Sebaran kegiatan</h3><div class="map"><span class="map-l">PETA INDONESIA</span>' + [['18%', '62%', 'Jawa Barat', 2], ['36%', '64%', 'Jawa Tengah', 1], ['48%', '66%', 'Jawa Timur', 9], ['30%', '58%', 'DKI', 1], ['60%', '50%', 'Kalsel', 1]].map(([x, y, l, n]) => '<i class="pin" style="left:' + x + ';top:' + y + '"><b>' + n + '</b>' + l + '</i>').join('') + '</div>' + note('Peta hanya ditampilkan bila data lokasi memadai.') + '</section>' +
-      '<section class="card"><h3>Antrean persetujuan terlama</h3>' + reportTable(waiting.slice(0, 5), ['title', 'org', 'pos', 'wait']) + '</section>';
+      '<section class="card"><h3>Antrean persetujuan terlama</h3>' + reportTable(waiting.slice(0, 5), ['title', 'org', 'pos', 'wait']) + '</section>' +
+      '<section class="card"><h3>Menunggu konfirmasi unit pendukung</h3>' + reportTable(conf.slice(0, 5), ['title', 'org', 'pos', 'wait']) + note('Jika unit pendukung tidak merespons, buka laporannya lalu pilih <b>Loloskan tanpa konfirmasi</b>. Alasan wajib diisi.') + '</section>';
   }
 
   function pgAdminList() {
@@ -983,12 +1057,12 @@
   }
 
   function pgAkun() {
-    const perms = ['Buat/edit draft', 'Kirim laporan', 'Konfirmasi keterlibatan', 'Setujui / revisi / tolak', 'Kelola master & role', 'Penunjukan approver Pusat', 'Publikasi & moderasi', 'Ekspor & statistik', 'Lihat audit trail', 'Kelola acara & undangan', 'Scan kehadiran', 'Batalkan kehadiran', 'Jawab undangan acara'];
+    const perms = ['Buat/edit draft', 'Kirim laporan', 'Konfirmasi keterlibatan', 'Setujui / revisi / tolak', 'Kelola master & role', 'Penunjukan approver Pusat', 'Publikasi & moderasi', 'Loloskan tanpa konfirmasi pendukung', 'Ekspor & statistik', 'Lihat audit trail', 'Kelola acara & undangan', 'Scan kehadiran', 'Batalkan kehadiran', 'Jawab undangan acara'];
     const roles = ['Super Admin', 'Ketum/Pejabat', 'Admin Publikasi', 'Approver unit', 'Pelapor', 'Admin Teknis', 'Alumni', 'Publik'];
     const M = [
       ['', '', '', '', 'unit', '', '', ''], ['', '', '', '', 'unit', '', '', ''], ['', '', '', '', 'unit', '', '', ''],
       ['', 'tahap Pusat', '', 'tahap unit', '', '', '', ''], ['✓', '', '', '', '', '', '', ''], ['✓', '', '', '', '', '', '', ''],
-      ['✓', '', '✓', '', '', '', '', ''], ['✓', 'semua', '', 'unit', '', '', '', ''], ['✓', 'semua', '', 'unit', '', '✓', '', ''],
+      ['✓', '', 'unit & bawahnya', '', '', '', '', ''], ['✓', '', '', '', '', '', '', ''], ['✓', 'semua', '', 'unit', '', '', '', ''], ['✓', 'semua', '', 'unit', '', '✓', '', ''],
       ['✓', '', 'unit & bawahnya', '', '', '', '', ''], ['✓', '', '', '', '', 'unit & bawahnya', '', ''], ['✓', '', 'unit & bawahnya', '', '', '', '', ''], ['', '', '', '', '', '', 'miliknya', ''],
     ];
     return pageHead('3. Akun & Role', 'RBAC + scope unit organisasi', '<button class="btn primary" data-act="user-open">+ Tambah akun</button>') +
@@ -1012,10 +1086,13 @@
   const canEnd = (start, end) => period(start, end) === 'Aktif' && end !== today();
   const endBtn = (ent, x) => (canEnd(x.from || x.start, x.from ? x.until : x.end) ? '<button class="btn sm ghost" data-act="end-open" data-ent="' + ent + '" data-id="' + x.id + '">Akhiri</button>' : '');
 
+  // Perubahan pengaturan ditampung dulu dan baru berlaku setelah Simpan.
+  const setDraft = () => (S.ui.set = S.ui.set || JSON.parse(JSON.stringify(S.settings)));
+  const dirtyLine = () => '<p id="set-dirty" class="warn-txt"' + (S.ui.set ? '' : ' hidden') + '>Ada perubahan yang belum disimpan. Pindah halaman akan membatalkannya.</p>';
   function pgPenunjukan() {
-    const T = S.settings.approverTitles;
+    const T = S.settings.approverTitles, TD = (S.ui.set || S.settings).approverTitles;
     return pageHead('4. Approver & Penunjukan', 'Siapa yang berwenang menyetujui di setiap tingkat') +
-      '<section class="card"><h3>Nama jabatan approver per tingkat</h3><div class="fgrid4">' + Object.keys(T).map(l => fld(l, '<input data-s="approverTitles.' + l + '" value="' + esc(T[l]) + '">')).join('') + fld('Pusat', '<input value="Ketua Umum / Pejabat Ditunjuk" disabled>') + '</div><button class="btn" data-act="settings-save">Simpan</button></section>' +
+      '<section class="card"><h3>Nama jabatan approver per tingkat</h3><div class="fgrid4">' + Object.keys(T).map(l => fld(l, '<input data-s="approverTitles.' + l + '" value="' + esc(TD[l]) + '">')).join('') + fld('Pusat', '<input value="Ketua Umum / Pejabat Ditunjuk" disabled>') + '</div>' + dirtyLine() + '<button class="btn" data-act="settings-save">Simpan</button></section>' +
       '<section class="card"><div class="sub-h"><h3>Otoritas persetujuan Pusat</h3><button class="btn sm primary" data-act="central-open">+ Tunjuk pejabat</button></div>' + dataTable({
         key: 'central', ent: 'central', softDelete: true, rows: S.central, ph: 'Nama / dasar penunjukan',
         search: c => c.name + ' ' + c.basis,
@@ -1030,22 +1107,22 @@
         filters: [{ k: 'level', l: 'Tingkat', opts: LEVELS.slice(1).map(l => [l, l]), fn: (u, v) => u.level === v }, { k: 'none', l: 'Approver', opts: [['1', 'Belum ada approver']], fn: u => !holders(u.id, 'Approver Unit').length }],
         cols: [['Unit', u => esc(u.name) + offTag(u)], ['Tingkat', u => u.level], ['Jabatan', u => esc(T[u.level])], ['Approver', u => holderNames(u.id, 'Approver Unit').map(n => '<b>' + esc(n) + '</b>').join('<br>') || noApprover]],
         actions: u => '<button class="btn sm" data-act="user-open" data-unit="' + u.id + '">+ Tetapkan</button>' + holders(u.id, 'Approver Unit').map(x => '<button class="btn sm ghost" data-act="user-open" data-id="' + x.id + '">Ubah ' + esc(x.name) + '</button>').join(''),
-      }) + note('Daftar ini berisi approver yang berlaku hari ini, diambil dari role Approver Unit (menu 3), jadi tidak ada hapus di sini. Satu unit boleh punya lebih dari satu approver; keputusan pertama yang berlaku, dan setiap approver diubah lewat tombolnya sendiri. Laporan yang sampai ke unit tanpa approver akan tertahan.') + '</section>';
+      }) + note('Daftar ini berisi approver yang berlaku hari ini, diambil dari role Approver Unit (menu 3), jadi tidak ada hapus di sini. Satu unit boleh punya lebih dari satu approver; keputusan pertama yang berlaku, dan setiap approver diubah lewat tombolnya sendiri. Laporan yang sampai ke unit tanpa approver otomatis naik ke tingkat atasnya, dan alasannya tercatat.') + '</section>';
   }
 
   function pgPengaturan() {
-    const s = S.settings;
+    const s = S.ui.set || S.settings;
     const num = (k, v, suf) => '<span class="num-in"><input type="number" min="1" data-s="' + k + '" data-num value="' + v + '"><em>' + suf + '</em></span>';
     const radio = (k, v, pairs) => '<div class="radios col">' + pairs.map(([x, l, h]) => '<label class="chk"><input type="radio" name="' + k + '" data-s="' + k + '" value="' + x + '"' + (v === x ? ' checked' : '') + '> <span><b>' + l + '</b>' + (h ? '<small>' + h + '</small>' : '') + '</span></label>').join('') + '</div>';
     const tog = (k, v, l) => '<label class="chk"><input type="checkbox" data-s="' + k + '"' + (v ? ' checked' : '') + '> ' + l + '</label>';
     return pageHead('5. Pengaturan', 'Parameter operasional yang dapat diatur Super Admin', '<button class="btn primary" data-act="settings-save">Simpan pengaturan</button>') +
-      '<p class="meta-line">Terakhir diubah: ' + esc(s.updatedBy || 'Rina Marlina') + ', ' + fdt(s.updatedAt || S.units[0].updatedAt) + '</p>' +
+      '<p class="meta-line">Terakhir diubah: ' + esc(s.updatedBy || 'Rina Marlina') + ', ' + fdt(s.updatedAt || S.units[0].updatedAt) + '</p>' + dirtyLine() +
       '<div class="grid2">' +
       '<section class="card"><h3>Publikasi</h3><h4>Setelah persetujuan final Pusat</h4>' + radio('publishMode', s.publishMode, [['manual', 'Ditinjau Admin Publikasi', 'Status menjadi Siap Dipublikasikan'], ['otomatis', 'Langsung dipublikasikan', 'Tanpa tindakan admin publikasi']]) +
       '<h4>Default publikasi</h4>' + radio('publishDefault', s.publishDefault, [['semua', 'Semua kegiatan diajukan publikasi', ''], ['permintaan', 'Pelapor harus mengajukan permintaan', 'Muncul centang di formulir']]) + '</section>' +
       '<section class="card"><h3>Persetujuan & pengingat</h3>' + tog('antiConflict', s.antiConflict, 'Cegah pelapor menyetujui laporannya sendiri') +
       fld('Pengingat approver setelah', num('reminderHours', s.reminderHours, 'jam')) + fld('Pengingat revisi ke pelapor setelah', num('revisionReminderHours', s.revisionReminderHours, 'jam')) + fld('Eskalasi ke Super Admin setelah', num('slaHours', s.slaHours, 'jam')) +
-      note('Batas waktu hanya memicu pengingat, <b>bukan</b> persetujuan otomatis.') + '</section>' +
+      note('Jika tidak ada approver yang bisa memutuskan di suatu tingkat, laporan naik ke tingkat atasnya. Batas waktu hanya memicu pengingat, <b>bukan</b> persetujuan otomatis.') + '</section>' +
       '<section class="card"><h3>Dokumentasi</h3><div class="fgrid">' + fld('Maks. foto per laporan', num('maxPhotos', s.maxPhotos, 'foto')) + fld('Ukuran maks. foto', num('maxPhotoMB', s.maxPhotoMB, 'MB')) + fld('Format foto', '<input data-s="photoFormats" value="' + esc(s.photoFormats) + '">') + fld('Ukuran maks. video', num('maxVideoMB', s.maxVideoMB, 'MB')) + fld('Format video', '<input data-s="videoFormats" value="' + esc(s.videoFormats) + '">', { cls: 'span2' }) + '</div></section>' +
       '<section class="card"><h3>Daftar hadir</h3>' + tog('attendanceUpload', s.attendanceUpload, 'Izinkan unggah daftar hadir') + '<h4>Yang boleh mengakses</h4><div class="chks">' + ['Pelapor unit', 'Approver di jalur', 'Admin Pusat', 'Unit pendukung'].map(x => '<label class="chk"><input type="checkbox" data-sarr="attendanceAccess" value="' + x + '"' + (s.attendanceAccess.includes(x) ? ' checked' : '') + '> ' + x + '</label>').join('') + '</div></section>' +
       '<section class="card"><h3>Kanal notifikasi</h3><div class="chks">' + '<label class="chk"><input type="checkbox" checked disabled> Dalam aplikasi (selalu aktif)</label>' + tog('channels.wa', s.channels.wa, 'WhatsApp') + tog('channels.email', s.channels.email, 'Email') + '</div></section>' +
@@ -1066,10 +1143,13 @@
   }
 
   /* ================= ADMIN PUBLIKASI ================= */
+  const pubRows = s => REP().filter(r => r.status === s && inScope(r.orgUnit));
+  const noPub = () => denied('Akun ini tidak punya role Admin Publikasi yang berlaku.');
   function pgPubQueue() {
-    const siap = REP().filter(r => r.status === 'siap'), dis = REP().filter(r => r.status === 'disetujui');
-    return pageHead('Antrean Publikasi', 'Laporan yang sudah disetujui final') +
-      '<div class="stats">' + stat('Siap dipublikasikan', siap.length, siap.length ? 'hl' : '') + stat('Dipublikasikan', REP().filter(r => r.status === 'publik').length) + stat('Diarsipkan', REP().filter(r => r.status === 'arsip').length) + '</div>' +
+    if (!roleUser()) return noPub();
+    const siap = pubRows('siap'), dis = pubRows('disetujui');
+    return pageHead('Antrean Publikasi', 'Laporan yang sudah disetujui final · ' + esc(U(roleUser().unit).name) + ' dan unit di bawahnya') +
+      '<div class="stats">' + stat('Siap dipublikasikan', siap.length, siap.length ? 'hl' : '') + stat('Dipublikasikan', pubRows('publik').length) + stat('Diarsipkan', pubRows('arsip').length) + '</div>' +
       '<section class="card"><h3>Siap dipublikasikan</h3>' + dataTable({
         key: 'pq', rows: siap, ph: 'Judul / penyelenggara', search: r => r.title + ' ' + U(r.orgUnit).name,
         filters: [{ k: 'level', l: 'Tingkat', opts: LEVELS.map(l => [l, l]), fn: (r, v) => U(r.orgUnit).level === v }, { k: 'cat', l: 'Kategori', opts: catOpts(), fn: (r, v) => r.cat === v }],
@@ -1081,9 +1161,10 @@
   }
 
   function pgTerbit() {
+    if (!roleUser()) return noPub();
     const f = F('terbit'), st = f.st || 'publik';
-    const rows = REP().filter(r => r.status === st);
-    return pageHead('Terbit & Arsip', '') + '<div class="seg view-seg">' + [['publik', 'Dipublikasikan'], ['arsip', 'Diarsipkan']].map(([k, l]) => '<button class="' + (st === k ? 'on' : '') + '" data-act="setf" data-k="terbit.st" data-v="' + k + '">' + l + ' (' + REP().filter(r => r.status === k).length + ')</button>').join('') + '</div>' +
+    const rows = pubRows(st);
+    return pageHead('Terbit & Arsip', '') + '<div class="seg view-seg">' + [['publik', 'Dipublikasikan'], ['arsip', 'Diarsipkan']].map(([k, l]) => '<button class="' + (st === k ? 'on' : '') + '" data-act="setf" data-k="terbit.st" data-v="' + k + '">' + l + ' (' + pubRows(k).length + ')</button>').join('') + '</div>' +
       '<section class="card">' + dataTable({
         key: 'terbit', rows, ph: 'Judul / penyelenggara', search: r => (r.pub.title || r.title) + ' ' + U(r.orgUnit).name,
         filters: [{ k: 'year', l: 'Tahun', opts: yearsOf(rows), fn: (r, v) => r.date.startsWith(v) }, { k: 'cat', l: 'Kategori', opts: catOpts(), fn: (r, v) => r.cat === v }],
@@ -1139,7 +1220,11 @@
   const INVS = ev => S.invites.filter(i => i.ev === ev && !i.deletedAt);
   const evLive = e => ['draft', 'dibuka'].includes(e.status) && !e.deletedAt;
   const evBadge = s => '<span class="badge b-' + ({ draft: 'draft', dibuka: 'publik', selesai: 'disetujui', batal: 'ditolak' })[s] + '">' + EV_STATUS[s] + '</span>';
-  const ansTag = a => (a === 'ya' ? '<span class="tag ok">✓ Bersedia</span>' : a === 'tidak' ? '<span class="tag no">✕ Tidak bersedia</span>' : '<span class="tag wait">◷ Belum jawab</span>');
+  // Belum menjawab sampai batas konfirmasi (atau sampai acara selesai) dianggap tidak bersedia. Dihitung, bukan disimpan, supaya ikut berubah bila batasnya diubah.
+  const ansOf = i => { const e = EV(i.ev); return i.ans || ((e.status === 'selesai' || (e.status === 'dibuka' && !rsvpOpen(e))) && !canAnswer(i) ? 'auto' : null); };
+  const ANS_ALL = { ya: 'Bersedia', tidak: 'Tidak bersedia', auto: 'Tidak bersedia (otomatis)' };
+  const ansTag = i => ansTagOf(ansOf(i));
+  const ansTagOf = a => (a === 'auto' ? '<span class="tag no">✕ Tidak bersedia (otomatis)</span>' : a === 'ya' ? '<span class="tag ok">✓ Bersedia</span>' : a === 'tidak' ? '<span class="tag no">✕ Tidak bersedia</span>' : '<span class="tag wait">◷ Belum jawab</span>');
   const jam = d => { const x = new Date(d); return pad(x.getHours()) + ':' + pad(x.getMinutes()); };
   const evTime = e => (!e.start ? '–' : fdt(e.start) + (!e.end ? '' : e.end.slice(0, 10) === e.start.slice(0, 10) ? '–' + jam(e.end) : ' – ' + fdt(e.end)));
   const rsvpOpen = e => e.status === 'dibuka' && new Date() <= new Date(e.rsvp);
@@ -1151,7 +1236,7 @@
 
   /* ---------- logika ---------- */
   const notifyInv = (i, text) => notify('alumni:' + i.al, text, '#/undangan/' + i.id);
-  const inviteText = e => 'Undangan acara: ' + e.title + '. Mohon jawab sebelum ' + fdt(e.rsvp) + '.';
+  const inviteText = e => 'Undangan acara: ' + e.title + (e.rsvp && !rsvpOpen(Object.assign({}, e, { status: 'dibuka' })) ? '. Batas konfirmasi sudah lewat. Jika ingin datang, hubungi petugas di pintu masuk.' : '. Mohon jawab sebelum ' + fdt(e.rsvp) + '. Jika tidak dijawab, dianggap tidak bersedia.');
   const normCode = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
   function newCode() {
     const CH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -1221,7 +1306,7 @@
     return { kind: 'ok', inv: i.id };
   }
   const ATT = {
-    semua: ['Diundang', () => true], ya: ['Bersedia', i => i.ans === 'ya'], tidak: ['Tidak bersedia', i => i.ans === 'tidak'], belum: ['Belum jawab', i => !i.ans],
+    semua: ['Diundang', () => true], ya: ['Bersedia', i => i.ans === 'ya'], tidak: ['Tidak bersedia', i => ['tidak', 'auto'].includes(ansOf(i))], auto: ['– di antaranya otomatis', i => ansOf(i) === 'auto'], belum: ['Belum jawab', i => !ansOf(i)],
     hadir: ['Hadir', i => !!i.inAt], absen: ['Bersedia, tidak datang', i => i.ans === 'ya' && !i.inAt], tanpa: ['Hadir tanpa konfirmasi', i => !!i.inAt && i.ans !== 'ya'],
   };
   const attStats = ev => { const L = INVS(ev), o = {}; Object.keys(ATT).forEach(k => { o[k] = L.filter(ATT[k][1]).length; }); return o; };
@@ -1278,7 +1363,7 @@
       fld('Kategori kegiatan', sel('cat', d.cat, [['', '— Pilih kategori —'], ...CATS().filter(c => c.active || c.id === d.cat).map(c => [c.id, c.name])]), { req: 1 }) +
       fld('Judul acara', inp('title', d.title), { req: 1, cls: 'span2' }) + fld('Deskripsi', ta('desc', d.desc, 3), { cls: 'span2' }) +
       fld('Waktu mulai', inp('start', d.start, 'datetime-local'), { req: 1 }) + fld('Waktu selesai', inp('end', d.end, 'datetime-local'), { req: 1 }) +
-      fld('Lokasi', inp('loc', d.loc, 'text', 'placeholder="Nama tempat dan alamat"'), { req: 1 }) + fld('Batas konfirmasi', inp('rsvp', d.rsvp, 'datetime-local'), { req: 1, hint: 'Batas jawaban pertama. Yang sudah menjawab bisa membatalkan dan memilih lagi sampai tanggal acara selesai.' }) + '</div></section>' +
+      fld('Lokasi', inp('loc', d.loc, 'text', 'placeholder="Nama tempat dan alamat"'), { req: 1 }) + fld('Batas konfirmasi', inp('rsvp', d.rsvp, 'datetime-local'), { req: 1, hint: 'Yang belum menjawab sampai batas ini otomatis tidak bersedia. Yang sudah menjawab bisa membatalkan dan memilih lagi sampai tanggal acara selesai.' }) + '</div></section>' +
       '<div class="form-nav">' + (live ? '<span></span><button class="btn primary" data-act="ev-save">Simpan perubahan</button>' : '<button class="btn" data-act="ev-save">Simpan draft</button><button class="btn primary" data-act="ev-save" data-open="1">Simpan & buka acara</button>') + '</div>' +
       note(live ? 'Jika waktu atau lokasi berubah, semua alumni yang diundang mendapat notifikasi. Jawaban yang sudah masuk tidak dihapus.' : 'Draft cukup berisi unit dan judul. Undangan baru terkirim ke alumni saat acara <b>dibuka</b>.');
   }
@@ -1308,16 +1393,16 @@
 
   function evPeserta(e) {
     const s = attStats(e.id);
-    return '<div class="stats">' + ['semua', 'ya', 'tidak', 'belum', 'hadir'].map(k => stat(ATT[k][0], s[k])).join('') + '</div>' +
+    return '<div class="stats">' + ['semua', 'ya', 'tidak', 'auto', 'belum', 'hadir'].map(k => stat(ATT[k][0], s[k])).join('') + '</div>' +
       '<div class="sub-h"><h3>Daftar undangan</h3>' + (evLive(e) ? '<a class="btn sm primary" href="#/acara/' + e.id + '/undang">+ Undang alumni</a>' : '') + '</div>' +
       dataTable({
         key: 'inv-' + e.id, ent: 'invites', softDelete: evLive(e), rows: evLive(e) ? S.invites.filter(i => i.ev === e.id) : INVS(e.id), size: 10, ph: 'Nama alumni',
         search: i => AL(i.al).name,
         filters: [
-          { k: 'ans', l: 'Jawaban', opts: [['belum', 'Belum jawab'], ...Object.entries(ANS)], fn: (i, v) => (i.ans || 'belum') === v },
+          { k: 'ans', l: 'Jawaban', opts: [['belum', 'Belum jawab'], ...Object.entries(ANS_ALL)], fn: (i, v) => (ansOf(i) || 'belum') === v },
           { k: 'in', l: 'Kehadiran', opts: [['1', 'Sudah masuk'], ['0', 'Belum masuk']], fn: (i, v) => String(i.inAt ? 1 : 0) === v },
         ],
-        cols: [['Nama', i => '<b>' + esc(AL(i.al).name) + '</b>'], ['Angkatan', i => AL(i.al).year], ['Domisili', i => esc(AL(i.al).city + ', ' + AL(i.al).prov)], ['Jawaban', i => ansTag(i.ans)], ['Waktu masuk', i => (i.inAt ? fdt(i.inAt) : '–')]],
+        cols: [['Nama', i => '<b>' + esc(AL(i.al).name) + '</b>'], ['Angkatan', i => AL(i.al).year], ['Domisili', i => esc(AL(i.al).city + ', ' + AL(i.al).prov)], ['Jawaban', i => ansTag(i)], ['Waktu masuk', i => (i.inAt ? fdt(i.inAt) : '–')]],
         canDelete: i => !i.inAt, actions: cancelBtn,
       }) +
       note('Satu alumni hanya punya satu undangan per acara. Undangan yang dihapus membuat kodenya ditolak saat scan. Alumni yang sudah tercatat masuk tidak bisa dihapus. Salah catat diperbaiki dengan <b>Batalkan kehadiran</b>: alasan wajib, tercatat di audit trail, dan QR alumni bisa dipakai lagi.') +
@@ -1334,7 +1419,7 @@
     const st = F('und'), ids = S.ui.pick.ids, rows = undangRows(id), pg = pageOf('und', rows, 10);
     const uniq = (list, k) => [['', 'Semua'], ...[...new Set(list.map(a => a[k]))].sort().map(x => [x, x])];
     return '<a class="back" href="#/acara/' + id + '/peserta">← Kembali ke peserta</a>' + pageHead('Undang Alumni', esc(e.title) + ' · ' + evTime(e)) +
-      (e.status === 'dibuka' && !rsvpOpen(e) ? alertBox('<b>Batas konfirmasi sudah lewat.</b> Alumni yang diundang sekarang tidak bisa menjawab dan hanya bisa dicatat hadir manual oleh petugas.', 'warn') : '') +
+      (e.status === 'dibuka' && !rsvpOpen(e) ? alertBox('<b>Batas konfirmasi sudah lewat.</b> Alumni yang diundang sekarang tidak bisa menjawab, langsung tercatat Tidak bersedia (otomatis), dan hanya bisa dicatat hadir manual oleh petugas.', 'warn') : '') +
       '<section class="card"><div class="dt-bar"><label class="fl grow"><span>Cari</span><input type="search" data-filter="und.q" value="' + esc(st.q || '') + '" placeholder="Nama alumni… (Enter)"></label>' +
       fsel('und.prov', st.prov, uniq(S.alumni, 'prov'), 'Provinsi domisili') + fsel('und.city', st.city, uniq(S.alumni.filter(a => !st.prov || a.prov === st.prov), 'city'), 'Kab/Kota domisili') +
       fsel('und.y1', st.y1, uniq(S.alumni, 'year'), 'Angkatan dari') + fsel('und.y2', st.y2, uniq(S.alumni, 'year'), 'Angkatan sampai') + fsel('und.sex', st.sex, [['', 'Semua'], ...Object.entries(SEX)], 'Jenis kelamin') +
@@ -1357,10 +1442,10 @@
     return '<div class="stats">' + Object.keys(ATT).map(k => stat(attLabel(k, e), s[k], k === 'hadir' ? 'hl' : '')).join('') + '</div>' +
       '<div class="sub-h"><h3>Daftar nama: ' + attLabel(g2, e) + ' (' + rows.length + ')</h3></div>' +
       '<div class="dt-bar no-print">' + fsel(key + '.g', g2, Object.keys(ATT).map(k => [k, attLabel(k, e)]), 'Tampilkan') + '<button class="btn" data-act="print">🖨 Cetak</button></div>' +
-      table(['No.', 'Nama', 'Angkatan', 'Domisili', 'Jawaban', 'Waktu masuk', 'Keterangan'], rows.map((i, n) => [n + 1, '<b>' + esc(AL(i.al).name) + '</b>', AL(i.al).year, esc(AL(i.al).city + ', ' + AL(i.al).prov), ansTag(i.ans), i.inAt ? fdt(i.inAt) + '<br><small class="muted">' + i.inVia + ' · ' + esc(i.inBy) + '</small>' : '–', ket(i)]), 'Tidak ada nama pada kelompok ini.') +
+      table(['No.', 'Nama', 'Angkatan', 'Domisili', 'Jawaban', 'Waktu masuk', 'Keterangan'], rows.map((i, n) => [n + 1, '<b>' + esc(AL(i.al).name) + '</b>', AL(i.al).year, esc(AL(i.al).city + ', ' + AL(i.al).prov), ansTag(i), i.inAt ? fdt(i.inAt) + '<br><small class="muted">' + i.inVia + ' · ' + esc(i.inBy) + '</small>' : '–', ket(i)]), 'Tidak ada nama pada kelompok ini.') +
       '<p class="print-only">Dicetak ' + fdt(now()) + ' oleh ' + esc(me().name) + '</p>' +
       note('Hadir = Bersedia yang datang + Hadir tanpa konfirmasi. "Bersedia, belum datang" berubah menjadi "tidak datang" setelah acara Selesai. Cetak memuat semua nama pada kelompok terpilih, tanpa pagination.') +
-      note('Alumni yang belum menjawab atau menjawab Tidak bersedia lalu datang dihitung sebagai Hadir tanpa konfirmasi. Jawaban aslinya tidak diubah.');
+      note('<b>Otomatis</b> = tidak menjawab sampai batas konfirmasi, sudah termasuk dalam angka Tidak bersedia. Alumni yang Tidak bersedia (menjawab atau otomatis) lalu datang dihitung sebagai Hadir tanpa konfirmasi. Jawaban aslinya tidak diubah.');
   }
 
   /* ---------- alumni: masuk & status verifikasi ---------- */
@@ -1426,8 +1511,8 @@
     const live = all.filter(i => EV(i.ev).status === 'dibuka'), past = all.filter(i => EV(i.ev).status !== 'dibuka').reverse();
     const card = i => {
       const e = EV(i.ev);
-      return '<section class="card conf"><div class="conf-h"><div><h3><a href="#/undangan/' + i.id + '">' + esc(e.title) + '</a></h3><p class="muted">' + esc(U(e.orgUnit).name) + '</p></div>' + (e.status === 'dibuka' ? ansTag(i.ans) : evBadge(e.status)) + '</div>' +
-        '<dl class="kv"><dt>Waktu</dt><dd>' + evTime(e) + '</dd><dt>Lokasi</dt><dd>' + esc(e.loc) + '</dd>' + (e.status === 'dibuka' ? '<dt>Batas konfirmasi</dt><dd>' + fdt(e.rsvp) + (rsvpOpen(e) ? '' : ' (sudah lewat)') + '</dd>' : '<dt>Jawaban saya</dt><dd>' + ansTag(i.ans) + '</dd>') + (i.inAt ? '<dt>Tercatat masuk</dt><dd>' + fdt(i.inAt) + '</dd>' : '') + '</dl>' +
+      return '<section class="card conf"><div class="conf-h"><div><h3><a href="#/undangan/' + i.id + '">' + esc(e.title) + '</a></h3><p class="muted">' + esc(U(e.orgUnit).name) + '</p></div>' + (e.status === 'dibuka' ? ansTag(i) : evBadge(e.status)) + '</div>' +
+        '<dl class="kv"><dt>Waktu</dt><dd>' + evTime(e) + '</dd><dt>Lokasi</dt><dd>' + esc(e.loc) + '</dd>' + (e.status === 'dibuka' ? '<dt>Batas konfirmasi</dt><dd>' + fdt(e.rsvp) + (rsvpOpen(e) ? '' : ' (sudah lewat)') + '</dd>' : '<dt>Jawaban saya</dt><dd>' + ansTag(i) + '</dd>') + (i.inAt ? '<dt>Tercatat masuk</dt><dd>' + fdt(i.inAt) + '</dd>' : '') + '</dl>' +
         '<div class="row-act">' + (canAnswer(i) ? rsvpBtns(i) : undoBtn(i) + '<a class="btn' + (i.ans === 'ya' && e.status === 'dibuka' ? ' primary' : '') + '" href="#/undangan/' + i.id + '">' + (i.ans === 'ya' && e.status === 'dibuka' ? 'Lihat QR' : 'Lihat detail') + '</a>') + '</div></section>';
     };
     return pageHead('Undangan Saya', esc(me().name) + ' · ' + esc(me().title)) +
@@ -1455,14 +1540,15 @@
     return '<a class="back" href="#/undangan">← Undangan Saya</a>' + pageHead(esc(e.title), esc(U(e.orgUnit).name) + ' · ' + esc(CAT(e.cat))) +
       (e.status === 'batal' ? alertBox('<b>Acara dibatalkan</b><p>' + esc(e.cancelNote) + '</p>', 'dark') : '') + (e.status === 'selesai' ? alertBox('Acara sudah selesai.') : '') +
       '<div class="grid2"><section class="card"><h3>Detail acara</h3><dl class="kv"><dt>Waktu</dt><dd>' + evTime(e) + '</dd><dt>Lokasi</dt><dd>' + esc(e.loc) + '</dd><dt>Batas konfirmasi</dt><dd>' + fdt(e.rsvp) + '</dd></dl>' + sec('Deskripsi', e.desc) + '</section>' +
-      '<section class="card"><h3>Konfirmasi kehadiran</h3><p>Jawaban saya: ' + ansTag(i.ans) + (i.ansAt ? ' <small class="muted">' + fdt(i.ansAt) + '</small>' : '') + '</p>' +
+      '<section class="card"><h3>Konfirmasi kehadiran</h3><p>Jawaban saya: ' + ansTag(i) + (i.ansAt ? ' <small class="muted">' + fdt(i.ansAt) + '</small>' : '') + '</p>' +
       (i.inAt ? alertBox('<b>✓ Anda sudah tercatat masuk</b> pada ' + fdt(i.inAt) + '.') : '') +
       (i.ans === 'ya' && e.status === 'dibuka' && !i.inAt ? '<div class="qr-box">' + qrArt(i.code) + '<b class="qr-code">' + i.code + '</b><small>Tunjukkan QR atau kode ini kepada petugas di pintu masuk. Berlaku untuk satu orang.</small></div>' : '') +
-      (canAnswer(i) ? '<div class="row-act">' + rsvpBtns(i) + '</div><small class="hint">' + (rsvpOpen(e) ? 'Jawab sebelum ' + fdt(e.rsvp) + '.' : 'Jawaban dibatalkan. Pilih lagi sampai ' + fd(e.end) + '.') + '</small>'
+      (canAnswer(i) ? '<div class="row-act">' + rsvpBtns(i) + '</div><small class="hint">' + (rsvpOpen(e) ? 'Jawab sebelum ' + fdt(e.rsvp) + '.' : 'Jawaban dibatalkan. Pilih lagi sampai ' + fd(e.end) + '. Jika tidak memilih, dianggap tidak bersedia.') + '</small>'
         : canUndo(i) ? '<div class="row-act">' + undoBtn(i) + '</div><small class="hint">Tekan Batal untuk memilih ulang hadir atau tidak, sampai ' + fd(e.end) + '.</small>'
-          : e.status === 'dibuka' && !i.inAt ? alertBox(i.ans ? 'Tanggal acara sudah lewat, jawaban tidak bisa diubah.' : 'Batas konfirmasi sudah lewat. Jika tetap datang, hubungi petugas di pintu masuk.') : '') + '</section></div>' +
+          : e.status === 'dibuka' && !i.inAt ? alertBox(i.ans ? 'Tanggal acara sudah lewat, jawaban tidak bisa diubah.' : (i.undoneAt ? 'Anda membatalkan jawaban dan tidak memilih lagi' : 'Anda tidak menjawab sampai batas konfirmasi') + ', jadi dianggap tidak bersedia. Jika tetap datang, hubungi petugas di pintu masuk.') : '') + '</section></div>' +
       note('QR berisi kode acak saja, tanpa nama atau data pribadi. Setelah menjawab, tombol <b>Batal</b> mengosongkan jawaban supaya alumni bisa memilih lagi; QR hilang sampai alumni memilih Bersedia. Tombol ini tampil sampai tanggal acara selesai, selama alumni belum tercatat masuk dan acara masih Dibuka. Setiap pembatalan tercatat di audit trail. Gambar QR di wireframe ini ilustrasi; untuk uji scan, pakai kode teksnya.') +
-      tanya('batas konfirmasi hanya mengunci alumni yang belum pernah menjawab. Yang membatalkan jawaban setelah batas konfirmasi tetap boleh memilih lagi sampai tanggal acara selesai.') +
+      note('Alumni yang belum menjawab sampai batas konfirmasi otomatis <b>Tidak bersedia</b> dan tidak bisa mengubahnya sendiri. Jika batasnya diperpanjang, ia bisa menjawab lagi.') +
+      note('Yang membatalkan jawaban harus memilih lagi, dan boleh melakukannya sampai tanggal acara selesai walau batas konfirmasi sudah lewat. Jika tidak memilih sampai tanggal itu berakhir, otomatis <b>Tidak bersedia</b>.') +
       note('Satu QR untuk satu alumni. Membawa keluarga belum didukung.');
   }
 
@@ -1485,10 +1571,10 @@
       fld('Simulasi: arahkan kamera ke', '<select id="sc-sim">' + opt(sims) + '</select>') + '<button class="btn primary wide" data-act="scan" data-src="sc-sim" data-via="QR" data-id="' + e.id + '">Simulasikan scan</button></section>' +
       '<section class="card"><h3>Input kode manual</h3><form>' + fld('Kode undangan', '<input id="sc-code" autocomplete="off" autocapitalize="characters" placeholder="SA-XXXXXX">', { hint: 'Dipakai jika kamera bermasalah atau QR sulit terbaca. Huruf kecil dan tanda hubung diabaikan.' }) + '<button class="btn primary wide" data-act="scan" data-src="sc-code" data-via="Kode" data-id="' + e.id + '">Periksa kode</button></form></section></div>' +
       '<section class="card"><h3>Catat hadir tanpa kode</h3><p class="muted">Untuk alumni yang diundang tetapi belum konfirmasi, atau tidak bisa menunjukkan kodenya.</p><div class="dt-bar"><label class="fl grow"><span>Cari nama di daftar undangan</span><input type="search" data-filter="man.q" value="' + esc(F('man').q || '') + '" placeholder="Nama alumni… (Enter)"></label></div>' +
-      table(['No.', 'Nama', 'Angkatan', 'Domisili', 'Jawaban', ''], pg.view.map((i, n) => [pg.start + n + 1, '<b>' + esc(AL(i.al).name) + '</b>', AL(i.al).year, esc(AL(i.al).city), ansTag(i.ans), '<button class="btn sm" data-act="scan-man" data-id="' + i.id + '">Catat hadir</button>']), 'Nama tidak ada di daftar undangan yang belum masuk. Alumni yang tidak diundang ditolak.') + pg.html + '</section>' +
+      table(['No.', 'Nama', 'Angkatan', 'Domisili', 'Jawaban', ''], pg.view.map((i, n) => [pg.start + n + 1, '<b>' + esc(AL(i.al).name) + '</b>', AL(i.al).year, esc(AL(i.al).city), ansTag(i), '<button class="btn sm" data-act="scan-man" data-id="' + i.id + '">Catat hadir</button>']), 'Nama tidak ada di daftar undangan yang belum masuk. Alumni yang tidak diundang ditolak.') + pg.html + '</section>' +
       '<section class="card"><h3>Sudah masuk</h3>' + dataTable({
         key: 'masuk', rows: L.filter(i => i.inAt).sort((a, b) => b.inAt.localeCompare(a.inAt)), ph: 'Nama alumni', updated: false, search: i => AL(i.al).name,
-        cols: [['Nama', i => '<b>' + esc(AL(i.al).name) + '</b>'], ['Angkatan', i => AL(i.al).year], ['Jawaban', i => ansTag(i.ans)], ['Cara', i => i.inVia]], actions: cancelBtn, metaOf: i => ({ createdBy: i.inBy, createdAt: i.inAt }),
+        cols: [['Nama', i => '<b>' + esc(AL(i.al).name) + '</b>'], ['Angkatan', i => AL(i.al).year], ['Jawaban', i => ansTag(i)], ['Cara', i => i.inVia]], actions: cancelBtn, metaOf: i => ({ createdBy: i.inBy, createdAt: i.inAt }),
       }) + '</section>' +
       note('Scan dilakukan oleh role unit <b>Admin Teknis</b>. Sebelum acara berlangsung, semua kode ditolak. Salah catat dibatalkan oleh Admin Publikasi. Tombol simulasi hanya ada di wireframe, supaya alur jawab sampai scan bisa dicoba dalam satu acara.') +
       tanya('Super Admin juga bisa scan; Admin Teknis sebuah unit bisa scan acara unit itu dan semua unit di bawahnya; "berlangsung" dihitung dari jam mulai acara, dan scan tetap bisa sampai acara ditandai Selesai.');
@@ -1502,7 +1588,7 @@
     if (r.kind === 'ok') return box('ok', '✓ Berhasil, silakan masuk', who + '<span>Masuk ' + jam(i.inAt) + '</span>');
     if (r.kind === 'dup') return box('dup', '⚠ Sudah pernah masuk', who + '<span>Masuk pertama ' + fdt(i.inAt) + ', dicatat ' + esc(i.inBy) + '</span>');
     if (r.kind === 'ask' && i.inAt) return '';
-    if (r.kind === 'ask') return box('dup', '◷ Belum menyatakan bersedia', who + '<span>Jawaban: ' + (ANS[i.ans] || 'Belum jawab') + '</span><button class="btn" data-act="scan-man" data-id="' + i.id + '">Catat hadir manual</button>');
+    if (r.kind === 'ask') return box('dup', '◷ Belum menyatakan bersedia', who + '<span>Jawaban: ' + (ANS_ALL[ansOf(i)] || 'Belum jawab') + '</span><button class="btn" data-act="scan-man" data-id="' + i.id + '">Catat hadir manual</button>');
     return box('no', '✕ Ditolak', '<span>' + esc(r.msg) + '</span>');
   }
 
@@ -1560,10 +1646,11 @@
       node(2, 'Sistem', 'Validasi & cek duplikasi', 'Kolom wajib, lampiran, kewenangan pelapor atas unit, tanggal ≤ hari ini, dan kemiripan judul/tanggal/penyelenggara.', '', '', 'sys') + arrow() +
       node(3, 'Sistem', 'Ada unit pendukung?', '', '', br('Tidak', 'langsung ke langkah 5') + br('Ya', 'lanjut ke langkah 4'), 'dec') + arrow('Ya') +
       node(4, 'Unit pendukung', 'Konfirmasi keterlibatan', 'Status <b>Menunggu Konfirmasi Pendukung</b>. Semua unit harus mengonfirmasi.', '',
-        br('Semua konfirmasi', 'lanjut ke langkah 5', 'ok') + br('Ada yang menolak', '<b>Perlu Revisi</b>: diperbaiki pelapor, lalu diulang dari awal', 'bad')) + arrow() +
+        br('Tidak merespons', 'Super Admin bisa meloloskan dengan alasan, lanjut ke langkah 5') + br('Semua konfirmasi', 'lanjut ke langkah 5', 'ok') + br('Ada yang menolak', '<b>Perlu Revisi</b>: diperbaiki pelapor, lalu diulang dari awal', 'bad')) + arrow() +
       node(5, 'Sistem', 'Tentukan jalur persetujuan', 'Berdasarkan <b>tingkat penyelenggara utama</b> (lihat matriks D), bukan cakupan kegiatan.', cfg('Struktur organisasi') + go2('organisasi'), '', 'sys') + arrow() +
       node(6, 'Approver tingkat ke-n', 'Setujui / Minta revisi / Tolak', 'Status <b>Menunggu Persetujuan</b>. Catatan wajib. Jika ada beberapa approver, keputusan pertama yang berlaku.',
         cfg('Jabatan: ' + Object.values(T).map(esc).join(', ')) + go2('penunjukan') + cfg('Pengingat ' + s.reminderHours + ' jam') + cfg('Eskalasi Admin ' + s.slaHours + ' jam') + cfg('Anti-konflik: ' + (s.antiConflict ? 'aktif' : 'nonaktif')) + go2('pengaturan'),
+        br('Tidak ada approver yang bisa memutuskan', 'tingkat ini dilewati dan naik ke tingkat atasnya; di Pusat, menunggu pejabat lain') +
         br('Setujui', 'naik ke tingkat berikutnya (ulang langkah 6) atau, di Pusat, ke langkah 7', 'ok') +
         br('Minta revisi', '<b>Perlu Revisi</b>: pelapor memperbaiki (pengingat ' + s.revisionReminderHours + ' jam), lalu kirim ulang sebagai versi baru dan kembali ke <i>approver ini</i> atau <i>tingkat pertama</i> sesuai pilihan approver') +
         br('Tolak', '<b>Ditolak</b> (final). Pelapor bisa menduplikasi isinya menjadi draft baru', 'bad')) + arrow('Tingkat terakhir') +
@@ -1601,9 +1688,9 @@
     const st = '<section class="card"><h3>F. Perpindahan status laporan</h3>' + table(['Dari', 'Ke', 'Dipicu oleh'], [
       [badge('draft'), badge('konfirmasi'), 'Pelapor mengirim, ada unit pendukung'],
       [badge('draft'), badge('menunggu'), 'Pelapor mengirim, tanpa unit pendukung'],
-      [badge('konfirmasi'), badge('menunggu'), 'Semua unit pendukung konfirmasi'],
+      [badge('konfirmasi'), badge('menunggu'), 'Semua unit pendukung konfirmasi, atau diloloskan Super Admin'],
       [badge('konfirmasi'), badge('revisi'), 'Unit pendukung menolak'],
-      [badge('menunggu'), badge('menunggu'), 'Approver menyetujui, naik ke tingkat berikutnya'],
+      [badge('menunggu'), badge('menunggu'), 'Approver menyetujui, atau tingkat dilewati karena tidak ada approver yang bisa memutuskan'],
       [badge('menunggu'), badge('revisi'), 'Approver meminta revisi'],
       [badge('revisi'), badge('menunggu') + ' / ' + badge('konfirmasi'), 'Pelapor mengirim ulang (versi baru)'],
       [badge('menunggu'), badge('ditolak'), 'Approver menolak (final)'],
@@ -1617,7 +1704,7 @@
     const acara = '<section class="card"><h3>G. Alur acara, undangan & kehadiran</h3><div class="flow-map">' +
       node(1, 'Admin Publikasi', 'Buat acara', 'Dibuat <b>sebelum</b> kegiatan. Status <b>Draft</b>. Terpisah dari laporan realisasi (alur C).', '') + arrow() +
       node(2, 'Admin Publikasi', 'Undang alumni & buka acara', 'Lewat filter domisili, angkatan, jenis kelamin, atau satu per satu. Undangan terkirim saat status menjadi <b>Dibuka</b>.', '') + arrow() +
-      node(3, 'Alumni', 'Jawab undangan', 'Dijawab sebelum batas konfirmasi. Jawaban bisa dibatalkan dan dipilih lagi sampai tanggal acara selesai.', '', br('Bersedia', 'mendapat QR dan kode teks', 'ok') + br('Tidak bersedia / belum jawab', 'tidak mendapat QR', 'bad'), 'dec') + arrow('Hari acara') +
+      node(3, 'Alumni', 'Jawab undangan', 'Dijawab sebelum batas konfirmasi; yang tidak menjawab otomatis tidak bersedia. Jawaban bisa dibatalkan dan dipilih lagi sampai tanggal acara selesai; jika tidak memilih lagi, otomatis tidak bersedia.', '', br('Bersedia', 'mendapat QR dan kode teks', 'ok') + br('Tidak bersedia / belum jawab', 'tidak mendapat QR', 'bad'), 'dec') + arrow('Hari acara') +
       node(4, 'Admin Teknis', 'Scan di pintu masuk', 'QR, kode manual, atau dicatat manual. Baru bisa sejak jam mulai acara.', '', br('Kode sah', 'tercatat hadir', 'ok') + br('Sudah pernah masuk', 'tampil jam masuk pertama') + br('Diundang, belum konfirmasi', 'boleh dicatat hadir manual') + br('Acara belum berlangsung / tidak dikenal / acara lain / tidak diundang', 'ditolak', 'bad'), 'dec') + arrow() +
       node(5, 'Admin Publikasi', 'Tandai selesai & cetak laporan kehadiran', 'Salah catat bisa dibatalkan sebelum acara selesai. Jumlah diundang, bersedia, hadir, tidak datang, dan daftar nama.', '', '', 'end') + '</div></section>';
 
@@ -1646,7 +1733,7 @@
     const r = RP(id), last = r.step === r.chain.length - 1;
     openModal('<h3>Keputusan persetujuan</h3><p class="muted">' + esc(r.no) + ' · ' + esc(r.title) + '<br>Tahap ' + (r.step + 1) + ' dari ' + r.chain.length + ': ' + esc(unitLabel(curUnit(r))) + '</p>' +
       '<div class="opts">' +
-      '<label class="opt"><input type="radio" name="dec" value="setujui" checked><span><b>Setujui</b><small>' + (last ? 'Menjadi disetujui final' : 'Diteruskan ke ' + esc(unitLabel(r.chain[r.step + 1]))) + '</small></span></label>' +
+      '<label class="opt"><input type="radio" name="dec" value="setujui" checked><span><b>Setujui</b><small>' + (last ? 'Menjadi disetujui final' : 'Diteruskan ke ' + esc(unitLabel(r.chain[nextStep(r, r.step + 1)]))) + '</small></span></label>' +
       '<label class="opt"><input type="radio" name="dec" value="revisi"><span><b>Minta revisi</b><small>Dikembalikan ke pelapor</small></span></label>' +
       '<label class="opt"><input type="radio" name="dec" value="tolak"><span><b>Tolak</b><small>Proses berhenti, status Ditolak</small></span></label></div>' +
       '<div id="revmode" class="fs hidden"><b>Setelah pelapor mengirim ulang:</b><div class="radios col"><label class="chk"><input type="radio" name="rmode" value="same" checked> <span><b>Kembali ke saya</b><small>Default</small></span></label><label class="chk"><input type="radio" name="rmode" value="restart"> <span><b>Ulang dari tingkat pertama</b><small>Untuk perubahan material / substansi</small></span></label></div></div>' +
@@ -1660,6 +1747,12 @@
       (ok ? '<p>Unit Anda menyatakan benar terlibat sesuai data yang dicatat penyelenggara utama.</p>' : '<p>Laporan akan dikembalikan ke penyelenggara utama untuk direvisi.</p>') +
       '<label class="field"><span>Catatan ' + (ok ? '(opsional)' : '<em>*</em>') + '</span><textarea id="cf-note" rows="3"></textarea></label><div class="err" id="cf-err"></div>' +
       mAct('conf-go', ok ? 'Konfirmasi' : 'Kirim penolakan', 'data-id="' + id + '" data-ok="' + (ok ? 1 : 0) + '"'));
+  }
+
+  function modalWaive(id) {
+    const r = RP(id);
+    openModal('<h3>Loloskan tanpa konfirmasi?</h3><p class="muted">' + esc(r.title) + '</p><p>Belum merespons: <b>' + r.involved.filter(i => !invOk(i)).map(i => esc(U(i.unit).name)).join(', ') + '</b></p><p>Laporan langsung masuk jalur persetujuan. Unit ini ditandai tanpa konfirmasi dan tidak ditampilkan sebagai pendukung di halaman publik.</p>' +
+      '<label class="field"><span>Alasan <em>*</em></span><textarea id="wv-note" rows="3"></textarea></label><div class="err" id="wv-err"></div>' + mAct('waive-go', 'Loloskan', 'data-id="' + id + '"'));
   }
 
   function modalPublish(id) {
@@ -1730,7 +1823,7 @@
   }
   function modalMan(id) {
     const i = S.invites.find(x => x.id === id), a = AL(i.al);
-    openModal('<h3>Catat hadir manual?</h3><p><b>' + esc(a.name) + '</b> · Angkatan ' + a.year + ' · ' + esc(a.city) + '</p><p>Jawaban: ' + ansTag(i.ans) + '</p><p class="muted">Cocokkan identitas alumni dulu. ' + (i.ans === 'ya' ? '' : 'Di laporan akan tercatat sebagai hadir tanpa konfirmasi.') + '</p>' + mAct('scan-man-go', 'Catat hadir', 'data-id="' + id + '"'));
+    openModal('<h3>Catat hadir manual?</h3><p><b>' + esc(a.name) + '</b> · Angkatan ' + a.year + ' · ' + esc(a.city) + '</p><p>Jawaban: ' + ansTag(i) + '</p><p class="muted">Cocokkan identitas alumni dulu. ' + (i.ans === 'ya' ? '' : 'Di laporan akan tercatat sebagai hadir tanpa konfirmasi.') + '</p>' + mAct('scan-man-go', 'Catat hadir', 'data-id="' + id + '"'));
   }
   function modalDel(ent, id) {
     const x = COLL[ent]().find(i => i.id === id);
@@ -1762,7 +1855,9 @@
     ['Admin Teknis scan di pintu masuk', 'teknis', 'Y1', 'k1', '#/scan/e1', 'Coba QR sah, scan ulang, acara lain, dan catat manual.'],
     ['Scan sebelum acara berlangsung', 'teknis', 'Y1', 'k1', '#/scan/e6', 'Ditolak: Acara belum berlangsung.'],
     ['Salah catat hadir', 'publikasi', 'Y1', 'k1', '#/acara/e1/peserta', 'Batalkan kehadiran, lalu alumni bisa scan lagi.'],
-    ['Batas konfirmasi sudah lewat', 'alumni', 'Y1', 'k1', '#/undangan/i20', 'Jawaban terkunci dan QR tidak tersedia.', 'a2'],
+    ['Unit pendukung tidak merespons', 'admin', 'Y1', 'k1', '#/laporan/r3', 'Super Admin meloloskan laporan tanpa konfirmasi, dengan alasan.'],
+    ['Tingkat tanpa approver dilewati', 'approver', 'C1', 'k1', '#/laporan/r14', 'Ranting Gempol belum punya approver, jadi laporan naik ke Cabang.'],
+    ['Batas konfirmasi sudah lewat', 'alumni', 'Y1', 'k1', '#/undangan/i20', 'Tidak menjawab, jadi otomatis tidak bersedia. QR tidak tersedia.', 'a2'],
     ['Laporan kehadiran acara selesai', 'publikasi', 'Y1', 'k1', '#/acara/e3/kehadiran', 'Rekap, daftar nama, dan cetak.'],
   ];
   function modalScn() {
@@ -1836,10 +1931,17 @@
       if (!ok && !n) { setErr('cf-err', 'Alasan wajib diisi.'); return; }
       confirmInvolvement(RP(el.dataset.id), S.ctx.unit, ok, n); closeModal(); toast(ok ? 'Keterlibatan dikonfirmasi' : 'Penolakan dikirim'); render();
     },
+    waive: el => modalWaive(el.dataset.id),
+    'waive-go': el => {
+      const n = val('wv-note').trim();
+      if (!n) { setErr('wv-err', 'Alasan wajib diisi.'); return; }
+      const ok = waiveConfirm(RP(el.dataset.id), n); closeModal(); toast(ok ? 'Laporan masuk jalur persetujuan' : 'Laporan tidak lagi menunggu konfirmasi'); render();
+    },
     dup: el => { const c = duplicate(RP(el.dataset.id)); toast('Draft baru dibuat dari laporan ditolak'); go('#/laporan/' + c.id + '/edit'); },
     'pub-open': el => modalPublish(el.dataset.id),
     'pub-go': el => {
       const r = RP(el.dataset.id), isEdit = r.status === 'publik';
+      if (!canView(r) || !['siap', 'publik'].includes(r.status)) { closeModal(); toast('Laporan di luar kewenangan Anda.'); return; }
       const before = JSON.stringify(r.pub);
       Object.assign(r.pub, { title: val('pb-title'), slug: slugify(val('pb-slug')), summary: val('pb-sum'), results: val('pb-res'), hideBreakdown: checked('pb-hb'), hideAddress: checked('pb-ha') });
       document.querySelectorAll('.pb-ph').forEach(c => { r.photos[+c.dataset.i].hidden = !c.checked; });
@@ -1983,7 +2085,12 @@
     'in-cancel-go': el => { const n = val('ic-note').trim(); if (!n) { setErr('ic-err', 'Alasan wajib diisi.'); return; } const ok = cancelIn(S.invites.find(x => x.id === el.dataset.id), n); closeModal(); toast(ok ? 'Kehadiran dibatalkan' : 'Kehadiran tidak bisa dibatalkan'); render(); },
     'scan-man-go': el => { const i = S.invites.find(x => x.id === el.dataset.id); S.ui.scan = { ev: i.ev, kind: markIn(i, 'Manual') ? 'ok' : 'dup', inv: i.id }; closeModal(); render(); showScan(); },
     print: () => g.print(),
-    'settings-save': () => { S.settings.updatedBy = me().name; S.settings.updatedAt = now(); audit(null, 'Ubah pengaturan', ''); toast('Pengaturan disimpan'); render(); },
+    'settings-save': () => {
+      const d = S.ui.set;
+      if (!d) { toast('Tidak ada perubahan'); return; }
+      const ch = Object.keys(d).filter(k => JSON.stringify(d[k]) !== JSON.stringify(S.settings[k]));
+      Object.assign(S.settings, d, { updatedBy: me().name, updatedAt: now() }); S.ui.set = null;
+      audit(null, 'Ubah pengaturan', ch.map(k => k + ': ' + JSON.stringify(d[k])).join(' · ')); toast('Pengaturan disimpan'); render(); },
   };
   // Di HP hasil scan ada di atas area kamera, jadi harus digulir ke layar.
   const showScan = () => { const el = document.querySelector('.scan-res'); if (el) el.scrollIntoView({ block: 'center' }); };
@@ -2023,7 +2130,7 @@
       const t = e.target, ds = t.dataset;
       if (ds.ctx) {
         if (ds.ctx === 'notes') { S.ui.notes = t.checked; render(); return; }
-        S.ctx[ds.ctx] = t.value;
+        S.ctx[ds.ctx] = t.value; S.ui.set = null;
         if (ds.ctx === 'role') {
           if (t.value === 'approver' && S.ctx.unit === 'P') S.ctx.unit = 'Y1';
           if (UNIT_ROLE[t.value] && !roleUsers(t.value).some(x => x.id === S.ctx[t.value])) S.ctx[t.value] = (roleUsers(t.value)[0] || {}).id || '';
@@ -2038,8 +2145,6 @@
       if (ds.f !== undefined && S.ui.form) {
         const v = t.type === 'checkbox' ? t.checked : ds.num !== undefined ? (t.value === '' ? '' : Number(t.value)) : t.value;
         setPath(S.ui.form.data, ds.f, v);
-        const m = ds.f.match(/^involved\.(\d+)\.unit$/);
-        if (m) S.ui.form.data.involved[+m[1]].confirmed = null;
         if (ds.rr !== undefined) render(); else save();
         return;
       }
@@ -2047,19 +2152,20 @@
       if (ds.pick) { const a = S.ui.pick.ids, i = a.indexOf(ds.pick); if (i < 0) a.push(ds.pick); else a.splice(i, 1); render(); return; }
       if (ds.scanev !== undefined) { S.ui.scan = null; go('#/scan/' + t.value); return; }
       if (ds.filter) { if (ds.filter === 'und.prov') F('und').city = ''; setFilter(ds.filter, t.value); render(); return; }
-      if (ds.s) { setPath(S.settings, ds.s, t.type === 'checkbox' ? t.checked : ds.num !== undefined ? Math.max(1, Number(t.value) || 1) : t.value); save(); if (t.type === 'radio' || t.type === 'checkbox') render(); return; }
-      if (ds.sarr) { const a = S.settings[ds.sarr]; const i = a.indexOf(t.value); if (t.checked && i < 0) a.push(t.value); if (!t.checked && i >= 0) a.splice(i, 1); save(); return; }
+      if (ds.s || ds.sarr) { setDraft(); const w = document.getElementById('set-dirty'); if (w) w.hidden = false; }
+      if (ds.s) { setPath(S.ui.set, ds.s, t.type === 'checkbox' ? t.checked : ds.num !== undefined ? Math.max(1, Number(t.value) || 1) : t.value); save(); if (t.type === 'radio' || t.type === 'checkbox') render(); return; }
+      if (ds.sarr) { const a = S.ui.set[ds.sarr]; const i = a.indexOf(t.value); if (t.checked && i < 0) a.push(t.value); if (!t.checked && i >= 0) a.splice(i, 1); save(); return; }
       if (t.name === 'dec') {
         document.getElementById('revmode').classList.toggle('hidden', t.value !== 'revisi');
         document.getElementById('dec-l').innerHTML = ({ setujui: 'Catatan persetujuan', revisi: 'Catatan perbaikan', tolak: 'Alasan penolakan' })[t.value] + ' <em>*</em>';
       }
     });
     document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
-    addEventListener('hashchange', () => { document.body.classList.remove('nav-open'); closeModal(); render(); scrollTo(0, 0); });
+    addEventListener('hashchange', () => { document.body.classList.remove('nav-open'); closeModal(); S.ui.set = null; render(); scrollTo(0, 0); });
   }
 
   /* ================= start ================= */
-  g.__wf = { get S() { return S; }, resolve, load, ACT, decide, submit, finalize, confirmInvolvement, validate, similar, delGuard, invite, openEvent, answer, undoAnswer, checkIn, markIn, cancelIn, login, findAlumni, attStats, validateEv, period, holderNames };
+  g.__wf = { get S() { return S; }, sweep, resubmit, waiveConfirm, confOf, canAttend, actState, ansOf, resolve, load, ACT, decide, submit, finalize, confirmInvolvement, validate, similar, delGuard, invite, openEvent, answer, undoAnswer, checkIn, markIn, cancelIn, login, findAlumni, attStats, validateEv, period, holderNames };
   if (typeof document !== 'undefined' && document.getElementById && document.getElementById('app')) {
     load(); bind(); render(); lockTick();
   }

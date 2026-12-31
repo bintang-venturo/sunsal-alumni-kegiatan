@@ -94,7 +94,7 @@
           { unit: 'R1', type: 'pendukung', contrib: 'Konsumsi & tenaga relawan (25 orang)', pic: 'Siti Aminah', confirmed: true, note: '' },
           { unit: 'R2', type: 'tuan_rumah', contrib: 'Tempat & koordinasi dengan pemerintah desa', pic: 'Rofiq Ali', confirmed: null, note: '' },
         ],
-        status: 'konfirmasi', submittedAt: ago(1, 2),
+        status: 'konfirmasi', submittedAt: ago(1, 2), waitingSince: ago(1, 2),
         versions: [{ v: 1, by: 'M. Rizal', summary: 'Pengiriman awal', at: ago(1, 2) }],
       }),
       base({
@@ -116,9 +116,9 @@
           { unit: 'C1', type: 'bersama', contrib: 'Panitia & tempat', pic: 'M. Rizal', confirmed: true, note: '' },
           { unit: 'C2', type: 'pendukung', contrib: 'Peserta & transportasi', pic: 'Lutfi Hakim', confirmed: true, note: '' },
         ],
-        status: 'menunggu', step: 1, submittedAt: ago(5), waitingSince: ago(4, 2),
-        approvals: [ap(0, 'W1', 'setujui', 'Lengkap, teruskan ke Pusat.', ago(4, 2))],
-        versions: [{ v: 1, by: 'Hasan Basri', summary: 'Pengiriman awal', at: ago(5) }],
+        status: 'menunggu', step: 1, submittedAt: ago(7), waitingSince: ago(6, 2),
+        approvals: [ap(0, 'W1', 'setujui', 'Lengkap, teruskan ke Pusat.', ago(6, 2))],
+        versions: [{ v: 1, by: 'Hasan Basri', summary: 'Pengiriman awal', at: ago(7) }],
       }),
       base({
         id: 'r5', no: 'LPR/2026/12/0046', title: 'Rapat Kerja Nasional Alumni Sunsal 2026', cat: 'k5',
@@ -215,6 +215,14 @@
         approvals: [ap(0, 'R2', 'setujui', 'OK', ago(30)), ap(1, 'C1', 'setujui', 'OK', ago(28)), ap(2, 'W1', 'setujui', 'OK', ago(26)), ap(3, 'P', 'setujui', 'Disetujui', ago(24))],
         versions: [{ v: 1, by: 'Rofiq Ali', summary: 'Pengiriman awal', at: ago(31) }],
       }),
+      base({
+        id: 'r14', no: 'LPR/2026/12/0049', title: 'Santunan Dhuafa Alumni Ranting Gempol', cat: 'k3',
+        date: '2026-12-26', orgUnit: 'R4', reporter: 'Wahyudi Santoso', pj: 'Wahyudi Santoso', scope: 'ranting', locName: 'Masjid Gempol', city: 'Kab. Pasuruan',
+        desc: 'Penyaluran santunan untuk 40 warga dhuafa.', results: '40 paket tersalurkan.', total: 55, pc: { Alumni: 45, Pengurus: 10 }, photos: photos(3),
+        status: 'menunggu', step: 1, submittedAt: ago(0, 20), waitingSince: ago(0, 20),
+        approvals: [{ seq: 0, unit: 'R4', user: 'Sistem', role: 'otomatis', decision: 'lewati', notes: 'Belum ada approver yang berlaku.', at: ago(0, 20) }],
+        versions: [{ v: 1, by: 'Wahyudi Santoso', summary: 'Pengiriman awal', at: ago(0, 20) }],
+      }),
     ];
     reports.forEach(r => {
       if (r.status !== 'draft') r.chain = chainOf(r.orgUnit);
@@ -232,7 +240,7 @@
     reports.forEach(r => {
       audit.push({ id: 'a' + audit.length, report: r.id, actor: r.reporter, role: 'Pelapor Unit', action: 'Buat draft', detail: '', at: r.createdAt, ip: '10.0.0.21' });
       r.versions.forEach(v => audit.push({ id: 'a' + audit.length, report: r.id, actor: v.by, role: 'Pelapor Unit', action: 'Kirim laporan', detail: 'v' + v.v + ': ' + v.summary, at: v.at, ip: '10.0.0.21' }));
-      r.approvals.forEach(a => audit.push({ id: 'a' + audit.length, report: r.id, actor: a.user, role: a.role, action: 'Keputusan: ' + ({ setujui: 'Setujui', revisi: 'Minta revisi', tolak: 'Tolak' })[a.decision], detail: a.notes, at: a.at, ip: '10.0.0.35' }));
+      r.approvals.forEach(a => audit.push({ id: 'a' + audit.length, report: r.id, actor: a.user, role: a.role, action: 'Keputusan: ' + ({ setujui: 'Setujui', revisi: 'Minta revisi', tolak: 'Tolak', lewati: 'Dilewati' })[a.decision], detail: a.notes, at: a.at, ip: '10.0.0.35' }));
       if (r.publishedAt) audit.push({ id: 'a' + audit.length, report: r.id, actor: 'Fajar Shodiq', role: 'Admin Publikasi', action: 'Publikasikan', detail: '', at: r.publishedAt, ip: '10.0.0.40' });
       if (r.status === 'arsip') audit.push({ id: 'a' + audit.length, report: r.id, actor: 'Rina Marlina', role: 'Admin Pusat', action: 'Arsipkan', detail: '', at: ago(100), ip: '10.0.0.11' });
     });
@@ -245,11 +253,9 @@
       { target: 'pelapor:R1', text: 'Perlu revisi: "Halal Bihalal & Reuni…" (catatan dari Ketua Cabang).', link: '#/laporan/r2', at: ago(1, 4) },
       { target: 'pelapor:R2', text: 'Cabang Pasuruan mencatat unit Anda sebagai tuan rumah pada "Bakti Sosial Alumni Cabang Pasuruan". Mohon konfirmasi.', link: '#/konfirmasi', at: ago(1, 2) },
       { target: 'pelapor:C1', text: 'Laporan "Bakti Sosial…" menunggu konfirmasi 1 unit pendukung.', link: '#/laporan/r3', at: ago(1, 2) },
-      { target: 'pusat', text: 'Laporan baru menunggu persetujuan: Silaturahmi Alumni se-Jawa Timur', link: '#/laporan/r4', at: ago(4, 2) },
+      { target: 'pusat', text: 'Laporan baru menunggu persetujuan: Silaturahmi Alumni se-Jawa Timur', link: '#/laporan/r4', at: ago(6, 2) },
       { target: 'pusat', text: 'Laporan baru menunggu persetujuan: Rapat Kerja Nasional Alumni Sunsal 2026', link: '#/laporan/r5', at: ago(1, 5) },
-      { target: 'admin', text: 'Batas layanan terlewati: "Silaturahmi Alumni se-Jawa Timur" menunggu di Pusat lebih dari 48 jam.', link: '#/laporan/r4', at: ago(2) },
-      { target: 'admin', text: 'Batas layanan terlewati: "Pengajian Rutin Bulanan…" menunggu di Ranting Kraton lebih dari 48 jam.', link: '#/laporan/r1', at: ago(0, 1) },
-      { target: 'publikasi', text: 'Laporan siap dipublikasikan: Seminar Pendidikan Karakter Cabang Probolinggo', link: '#/laporan/r7', at: ago(1) },
+      { target: 'publikasi:C2', text: 'Laporan siap dipublikasikan: Seminar Pendidikan Karakter Cabang Probolinggo', link: '#/laporan/r7', at: ago(1) },
       { target: 'pelapor:Y3', text: 'Laporan "Khotmil Quran Alumni Rayon Kalianyar" ditolak oleh Ketua Ranting Bangil.', link: '#/laporan/r6', at: ago(28) },
       { target: 'pelapor:C2', text: 'Laporan "Seminar Pendidikan Karakter…" disetujui final oleh Pusat.', link: '#/laporan/r7', at: ago(1) },
     ].map((n, i) => Object.assign({ id: 'n' + i, read: false }, n));
@@ -309,8 +315,8 @@
     ].map(([a, text, i, d], n) => ({ id: 'nu' + n, read: false, target: 'alumni:' + a, text, link: '#/undangan/' + i, at: ago(d) })));
 
     const DB = {
-      v: 5,
-      ctx: { role: 'pelapor', unit: 'Y1', person: 'k1', alumni: 'a1', publikasi: '', teknis: '' },
+      v: 6,
+      ctx: { role: 'pelapor', unit: 'Y1', person: 'k1', alumni: 'a1', approver: '', publikasi: '', teknis: '' },
       alumni, events, invites,
       ui: { filters: {}, tab: 'ringkas', tabFor: null, form: null, notes: true },
       units,
