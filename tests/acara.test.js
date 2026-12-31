@@ -34,7 +34,7 @@ const baru = inv('e2', 'a20');
 
 // jawab, ubah jawaban, lalu scan
 S.ctx.role = 'alumni'; S.ctx.alumni = 'a20';
-assert(W.answer(baru, 'tidak') && W.answer(baru, 'ya'));
+assert(W.answer(baru, 'tidak') && !W.answer(baru, 'ya') && W.undoAnswer(baru) && baru.ans === null && W.answer(baru, 'ya'));
 S.ctx.role = 'teknis';
 assert(/belum berlangsung/.test(W.checkIn('e2', baru.code, 'QR').msg) && !W.markIn(baru, 'Manual') && !baru.inAt, 'ditolak sebelum mulai');
 e2.start = iso(0) + 'T00:00';
@@ -46,8 +46,16 @@ assert.equal(W.checkIn('e2', ' ' + baru.code.toLowerCase().replace('-', ' '), 'K
 const first = baru.inAt;
 assert.equal(W.checkIn('e2', baru.code, 'QR').kind, 'dup');
 assert.equal(baru.inAt, first);
-assert(!W.answer(baru, 'tidak'), 'jawaban terkunci setelah masuk');
+assert(!W.undoAnswer(baru), 'jawaban terkunci setelah masuk');
 assert(!W.answer(inv('e6', 'a2'), 'ya'), 'jawaban terkunci setelah batas konfirmasi');
+// lewat batas konfirmasi: yang sudah menjawab boleh batal dan memilih lagi, sampai tanggal selesai (inklusif)
+const e6 = S.events.find(e => e.id === 'e6'), x6 = inv('e6', 'a1');
+assert(W.undoAnswer(x6) && W.answer(x6, 'tidak'));
+e6.end = iso(0) + 'T00:01';
+assert(W.undoAnswer(x6) && W.answer(x6, 'ya'), 'hari terakhir masih boleh');
+e6.end = iso(-1) + 'T23:59';
+assert(!W.undoAnswer(x6), 'lewat tanggal selesai');
+assert(!W.undoAnswer(inv('e3', 'a9')), 'acara selesai');
 assert.equal(W.checkIn('e3', inv('e3', 'a9').code, 'QR').kind, 'no', 'acara selesai');
 
 // batalkan kehadiran: hanya Admin Publikasi / Super Admin dalam cakupan, tercatat, lalu bisa scan lagi

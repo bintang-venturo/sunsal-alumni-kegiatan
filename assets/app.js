@@ -1143,7 +1143,10 @@
   const jam = d => { const x = new Date(d); return pad(x.getHours()) + ':' + pad(x.getMinutes()); };
   const evTime = e => (!e.start ? '–' : fdt(e.start) + (!e.end ? '' : e.end.slice(0, 10) === e.start.slice(0, 10) ? '–' + jam(e.end) : ' – ' + fdt(e.end)));
   const rsvpOpen = e => e.status === 'dibuka' && new Date() <= new Date(e.rsvp);
-  const canAnswer = i => rsvpOpen(EV(i.ev)) && !i.inAt && !i.deletedAt;
+  // Jawaban bisa dibatalkan sampai tanggal acara selesai (inklusif), selama acara Dibuka dan alumni belum masuk.
+  const canUndo = i => { const e = EV(i.ev); return !!i.ans && e.status === 'dibuka' && !i.inAt && !i.deletedAt && today() <= e.end.slice(0, 10); };
+  // Batas konfirmasi mengunci yang belum pernah menjawab; yang membatalkan jawaban boleh memilih lagi.
+  const canAnswer = i => { const e = EV(i.ev); return !i.ans && e.status === 'dibuka' && !i.inAt && !i.deletedAt && (rsvpOpen(e) || (!!i.undoneAt && today() <= e.end.slice(0, 10))); };
   const tanya = t => note('⚠ Belum dikonfirmasi user: ' + t);
 
   /* ---------- logika ---------- */
@@ -1163,7 +1166,7 @@
       let i = S.invites.find(x => x.ev === e.id && x.al === al);
       if (i && !i.deletedAt) return;
       if (!i) { i = { id: 'i' + uid(), ev: e.id, al }; S.invites.push(i); }
-      stamp(Object.assign(i, { code: newCode(), ans: null, ansAt: null, inAt: null, inBy: null, inVia: null, deleteNote: '' }));
+      stamp(Object.assign(i, { code: newCode(), ans: null, ansAt: null, undoneAt: null, inAt: null, inBy: null, inVia: null, deleteNote: '' }));
       if (e.status === 'dibuka') notifyInv(i, inviteText(e));
       n++;
     });
@@ -1179,6 +1182,12 @@
     if (!canAnswer(i)) return false;
     i.ans = ans; i.ansAt = now(); touch(i);
     audit(null, 'Jawab undangan', EV(i.ev).title + ' · ' + ANS[ans]);
+    return true;
+  }
+  function undoAnswer(i) {
+    if (!canUndo(i)) return false;
+    audit(null, 'Batalkan jawaban undangan', EV(i.ev).title + ' · semula ' + ANS[i.ans]);
+    i.ans = null; i.ansAt = null; i.undoneAt = now(); touch(i);
     return true;
   }
   const notStarted = e => (new Date() < new Date(e.start) ? 'Acara belum berlangsung. Mulai ' + fdt(e.start) + '.' : '');
@@ -1269,7 +1278,7 @@
       fld('Kategori kegiatan', sel('cat', d.cat, [['', '— Pilih kategori —'], ...CATS().filter(c => c.active || c.id === d.cat).map(c => [c.id, c.name])]), { req: 1 }) +
       fld('Judul acara', inp('title', d.title), { req: 1, cls: 'span2' }) + fld('Deskripsi', ta('desc', d.desc, 3), { cls: 'span2' }) +
       fld('Waktu mulai', inp('start', d.start, 'datetime-local'), { req: 1 }) + fld('Waktu selesai', inp('end', d.end, 'datetime-local'), { req: 1 }) +
-      fld('Lokasi', inp('loc', d.loc, 'text', 'placeholder="Nama tempat dan alamat"'), { req: 1 }) + fld('Batas konfirmasi', inp('rsvp', d.rsvp, 'datetime-local'), { req: 1, hint: 'Alumni bisa menjawab dan mengubah jawaban sampai waktu ini.' }) + '</div></section>' +
+      fld('Lokasi', inp('loc', d.loc, 'text', 'placeholder="Nama tempat dan alamat"'), { req: 1 }) + fld('Batas konfirmasi', inp('rsvp', d.rsvp, 'datetime-local'), { req: 1, hint: 'Batas jawaban pertama. Yang sudah menjawab bisa membatalkan dan memilih lagi sampai tanggal acara selesai.' }) + '</div></section>' +
       '<div class="form-nav">' + (live ? '<span></span><button class="btn primary" data-act="ev-save">Simpan perubahan</button>' : '<button class="btn" data-act="ev-save">Simpan draft</button><button class="btn primary" data-act="ev-save" data-open="1">Simpan & buka acara</button>') + '</div>' +
       note(live ? 'Jika waktu atau lokasi berubah, semua alumni yang diundang mendapat notifikasi. Jawaban yang sudah masuk tidak dihapus.' : 'Draft cukup berisi unit dan judul. Undangan baru terkirim ke alumni saat acara <b>dibuka</b>.');
   }
@@ -1410,7 +1419,8 @@
 
   /* ---------- alumni: undangan saya ---------- */
   const myInvites = () => S.invites.filter(i => i.al === S.ctx.alumni && !i.deletedAt && EV(i.ev).status !== 'draft');
-  const rsvpBtns = (i, sm) => ['tidak', 'ya'].map(a => '<button class="btn' + (sm ? ' sm' : '') + (a === 'ya' ? ' primary' : '') + '" data-act="rsvp" data-ans="' + a + '" data-id="' + i.id + '"' + (i.ans === a ? ' disabled' : '') + '>' + (i.ans === a ? '✓ ' : '') + (a === 'ya' ? 'Bersedia' : 'Tidak Bersedia') + '</button>').join('');
+  const rsvpBtns = i => '<button class="btn" data-act="rsvp" data-ans="tidak" data-id="' + i.id + '">Tidak Bersedia</button><button class="btn primary" data-act="rsvp" data-ans="ya" data-id="' + i.id + '">Bersedia</button>';
+  const undoBtn = i => (canUndo(i) ? '<button class="btn" data-act="rsvp-undo" data-id="' + i.id + '">Batal</button>' : '');
   function pgUndanganSaya() {
     const all = myInvites().sort((a, b) => EV(a.ev).start.localeCompare(EV(b.ev).start));
     const live = all.filter(i => EV(i.ev).status === 'dibuka'), past = all.filter(i => EV(i.ev).status !== 'dibuka').reverse();
@@ -1418,7 +1428,7 @@
       const e = EV(i.ev);
       return '<section class="card conf"><div class="conf-h"><div><h3><a href="#/undangan/' + i.id + '">' + esc(e.title) + '</a></h3><p class="muted">' + esc(U(e.orgUnit).name) + '</p></div>' + (e.status === 'dibuka' ? ansTag(i.ans) : evBadge(e.status)) + '</div>' +
         '<dl class="kv"><dt>Waktu</dt><dd>' + evTime(e) + '</dd><dt>Lokasi</dt><dd>' + esc(e.loc) + '</dd>' + (e.status === 'dibuka' ? '<dt>Batas konfirmasi</dt><dd>' + fdt(e.rsvp) + (rsvpOpen(e) ? '' : ' (sudah lewat)') + '</dd>' : '<dt>Jawaban saya</dt><dd>' + ansTag(i.ans) + '</dd>') + (i.inAt ? '<dt>Tercatat masuk</dt><dd>' + fdt(i.inAt) + '</dd>' : '') + '</dl>' +
-        '<div class="row-act">' + (canAnswer(i) && !i.ans ? rsvpBtns(i) : '<a class="btn' + (i.ans === 'ya' && e.status === 'dibuka' ? ' primary' : '') + '" href="#/undangan/' + i.id + '">' + (i.ans === 'ya' && e.status === 'dibuka' ? 'Lihat QR' : 'Lihat detail') + '</a>') + '</div></section>';
+        '<div class="row-act">' + (canAnswer(i) ? rsvpBtns(i) : undoBtn(i) + '<a class="btn' + (i.ans === 'ya' && e.status === 'dibuka' ? ' primary' : '') + '" href="#/undangan/' + i.id + '">' + (i.ans === 'ya' && e.status === 'dibuka' ? 'Lihat QR' : 'Lihat detail') + '</a>') + '</div></section>';
     };
     return pageHead('Undangan Saya', esc(me().name) + ' · ' + esc(me().title)) +
       '<h3 class="sec-t">Akan datang (' + live.length + ')</h3>' + (live.map(card).join('') || empty('Belum ada undangan acara.')) +
@@ -1441,16 +1451,18 @@
   function pgUndangan(id) {
     const i = S.invites.find(x => x.id === id);
     if (!i || !myInvites().includes(i)) return denied('Undangan ini tidak ditemukan atau bukan milik Anda.');
-    const e = EV(i.ev), can = canAnswer(i);
+    const e = EV(i.ev);
     return '<a class="back" href="#/undangan">← Undangan Saya</a>' + pageHead(esc(e.title), esc(U(e.orgUnit).name) + ' · ' + esc(CAT(e.cat))) +
       (e.status === 'batal' ? alertBox('<b>Acara dibatalkan</b><p>' + esc(e.cancelNote) + '</p>', 'dark') : '') + (e.status === 'selesai' ? alertBox('Acara sudah selesai.') : '') +
       '<div class="grid2"><section class="card"><h3>Detail acara</h3><dl class="kv"><dt>Waktu</dt><dd>' + evTime(e) + '</dd><dt>Lokasi</dt><dd>' + esc(e.loc) + '</dd><dt>Batas konfirmasi</dt><dd>' + fdt(e.rsvp) + '</dd></dl>' + sec('Deskripsi', e.desc) + '</section>' +
       '<section class="card"><h3>Konfirmasi kehadiran</h3><p>Jawaban saya: ' + ansTag(i.ans) + (i.ansAt ? ' <small class="muted">' + fdt(i.ansAt) + '</small>' : '') + '</p>' +
       (i.inAt ? alertBox('<b>✓ Anda sudah tercatat masuk</b> pada ' + fdt(i.inAt) + '.') : '') +
       (i.ans === 'ya' && e.status === 'dibuka' && !i.inAt ? '<div class="qr-box">' + qrArt(i.code) + '<b class="qr-code">' + i.code + '</b><small>Tunjukkan QR atau kode ini kepada petugas di pintu masuk. Berlaku untuk satu orang.</small></div>' : '') +
-      (can ? '<div class="row-act">' + rsvpBtns(i) + '</div><small class="hint">Jawaban bisa diubah sampai ' + fdt(e.rsvp) + '.</small>'
-        : e.status === 'dibuka' && !i.inAt ? alertBox('Batas konfirmasi sudah lewat, jawaban tidak bisa diubah.' + (i.ans === 'ya' ? '' : ' Jika tetap datang, hubungi petugas di pintu masuk.')) : '') + '</section></div>' +
-      note('QR berisi kode acak saja, tanpa nama atau data pribadi. Jika jawaban diubah menjadi Tidak Bersedia, QR hilang. Gambar QR di wireframe ini ilustrasi; untuk uji scan, pakai kode teksnya.') +
+      (canAnswer(i) ? '<div class="row-act">' + rsvpBtns(i) + '</div><small class="hint">' + (rsvpOpen(e) ? 'Jawab sebelum ' + fdt(e.rsvp) + '.' : 'Jawaban dibatalkan. Pilih lagi sampai ' + fd(e.end) + '.') + '</small>'
+        : canUndo(i) ? '<div class="row-act">' + undoBtn(i) + '</div><small class="hint">Tekan Batal untuk memilih ulang hadir atau tidak, sampai ' + fd(e.end) + '.</small>'
+          : e.status === 'dibuka' && !i.inAt ? alertBox(i.ans ? 'Tanggal acara sudah lewat, jawaban tidak bisa diubah.' : 'Batas konfirmasi sudah lewat. Jika tetap datang, hubungi petugas di pintu masuk.') : '') + '</section></div>' +
+      note('QR berisi kode acak saja, tanpa nama atau data pribadi. Setelah menjawab, tombol <b>Batal</b> mengosongkan jawaban supaya alumni bisa memilih lagi; QR hilang sampai alumni memilih Bersedia. Tombol ini tampil sampai tanggal acara selesai, selama alumni belum tercatat masuk dan acara masih Dibuka. Setiap pembatalan tercatat di audit trail. Gambar QR di wireframe ini ilustrasi; untuk uji scan, pakai kode teksnya.') +
+      tanya('batas konfirmasi hanya mengunci alumni yang belum pernah menjawab. Yang membatalkan jawaban setelah batas konfirmasi tetap boleh memilih lagi sampai tanggal acara selesai.') +
       note('Satu QR untuk satu alumni. Membawa keluarga belum didukung.');
   }
 
@@ -1605,7 +1617,7 @@
     const acara = '<section class="card"><h3>G. Alur acara, undangan & kehadiran</h3><div class="flow-map">' +
       node(1, 'Admin Publikasi', 'Buat acara', 'Dibuat <b>sebelum</b> kegiatan. Status <b>Draft</b>. Terpisah dari laporan realisasi (alur C).', '') + arrow() +
       node(2, 'Admin Publikasi', 'Undang alumni & buka acara', 'Lewat filter domisili, angkatan, jenis kelamin, atau satu per satu. Undangan terkirim saat status menjadi <b>Dibuka</b>.', '') + arrow() +
-      node(3, 'Alumni', 'Jawab undangan', 'Bisa diubah sampai batas konfirmasi.', '', br('Bersedia', 'mendapat QR dan kode teks', 'ok') + br('Tidak bersedia / belum jawab', 'tidak mendapat QR', 'bad'), 'dec') + arrow('Hari acara') +
+      node(3, 'Alumni', 'Jawab undangan', 'Dijawab sebelum batas konfirmasi. Jawaban bisa dibatalkan dan dipilih lagi sampai tanggal acara selesai.', '', br('Bersedia', 'mendapat QR dan kode teks', 'ok') + br('Tidak bersedia / belum jawab', 'tidak mendapat QR', 'bad'), 'dec') + arrow('Hari acara') +
       node(4, 'Admin Teknis', 'Scan di pintu masuk', 'QR, kode manual, atau dicatat manual. Baru bisa sejak jam mulai acara.', '', br('Kode sah', 'tercatat hadir', 'ok') + br('Sudah pernah masuk', 'tampil jam masuk pertama') + br('Diundang, belum konfirmasi', 'boleh dicatat hadir manual') + br('Acara belum berlangsung / tidak dikenal / acara lain / tidak diundang', 'ditolak', 'bad'), 'dec') + arrow() +
       node(5, 'Admin Publikasi', 'Tandai selesai & cetak laporan kehadiran', 'Salah catat bisa dibatalkan sebelum acara selesai. Jumlah diundang, bersedia, hadir, tidak datang, dan daftar nama.', '', '', 'end') + '</div></section>';
 
@@ -1956,6 +1968,7 @@
     'und-none': () => { S.ui.pick.ids = []; render(); },
     'und-go': () => { const p = S.ui.pick, e = EV(p.ev), n = invite(e, p.ids); S.ui.pick = null; toast(n + ' alumni ' + (e.status === 'dibuka' ? 'diundang' : 'masuk daftar undangan')); go('#/acara/' + e.id + '/peserta'); },
     rsvp: el => { const i = S.invites.find(x => x.id === el.dataset.id), a = el.dataset.ans; toast(answer(i, a) ? 'Jawaban disimpan: ' + ANS[a] : 'Jawaban tidak bisa diubah lagi'); if (a === 'ya') go('#/undangan/' + i.id); else render(); },
+    'rsvp-undo': el => { toast(undoAnswer(S.invites.find(x => x.id === el.dataset.id)) ? 'Jawaban dibatalkan, silakan pilih lagi' : 'Jawaban tidak bisa dibatalkan lagi'); render(); },
     scan: el => {
       const raw = val(el.dataset.src), byCode = el.dataset.src === 'sc-code';
       if (!raw.trim()) { toast('Masukkan kode dulu'); return; }
@@ -2046,7 +2059,7 @@
   }
 
   /* ================= start ================= */
-  g.__wf = { get S() { return S; }, resolve, load, ACT, decide, submit, finalize, confirmInvolvement, validate, similar, delGuard, invite, openEvent, answer, checkIn, markIn, cancelIn, login, findAlumni, attStats, validateEv, period, holderNames };
+  g.__wf = { get S() { return S; }, resolve, load, ACT, decide, submit, finalize, confirmInvolvement, validate, similar, delGuard, invite, openEvent, answer, undoAnswer, checkIn, markIn, cancelIn, login, findAlumni, attStats, validateEv, period, holderNames };
   if (typeof document !== 'undefined' && document.getElementById && document.getElementById('app')) {
     load(); bind(); render(); lockTick();
   }
